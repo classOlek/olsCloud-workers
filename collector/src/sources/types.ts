@@ -10,6 +10,9 @@
 export interface HttpRequest {
   url: string;
   headers: Record<string, string>;
+  /** GET unless set. */
+  method?: 'POST';
+  body?: string;
 }
 
 export interface HttpResponse {

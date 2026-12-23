@@ -4,6 +4,8 @@ import {
   INDEX_PATH,
   SCHEMA_VERSION,
   chunkPath,
+  economyPath,
+  gamePrefix,
   rawShardPrefix,
   snapshotAggPath,
   snapshotArchivePath,
@@ -14,7 +16,7 @@ import {
   workerResultPath,
   workerResultPrefix,
 } from '@classolek/shared';
-import { MemoryObjectStore, getJson, putJson } from '../checkpoint/object-store.js';
+import { MemoryObjectStore, getJson, prefixedStore, putJson } from '../checkpoint/object-store.js';
 import { CheckpointStore } from '../checkpoint/store.js';
 import { FakeClock } from '../rate-limit/clock.js';
 import { runRetention, type RetentionDeps } from './retention.js';
@@ -285,6 +287,19 @@ describe('runRetention v4 state/result sweep', () => {
 });
 
 describe('runRetention usage accounting', () => {
+  it('counts PoE2 objects and leaves them alone', async () => {
+    const store = new MemoryObjectStore();
+    const poe2 = prefixedStore(store, gamePrefix('poe2'));
+    await poe2.put(snapshotStatePath('L', 's1'), bytes(300));
+    await poe2.put(economyPath('L'), bytes(200));
+    await store.put('state/L/roster.json', bytes(100));
+
+    const summary = await runRetention({ budgetBytes: 9e9 }, makeDeps(store));
+    expect(summary.totalBytes).toBe(600);
+    expect(summary.bytesFreed).toBe(0);
+    expect(store.keys()).toHaveLength(3);
+  });
+
   it('reports usage by category', async () => {
     const store = new MemoryObjectStore();
     const cs = new CheckpointStore(store);

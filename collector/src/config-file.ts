@@ -17,6 +17,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { GameId } from '@classolek/shared';
 import type { RunConfig } from './run/config.js';
 
 /** All config the collector needs — a superset of the orchestrator's RunConfig. */
@@ -217,4 +218,17 @@ export function loadConfig(
     env,
     JSON.parse(readFileSync(leaguesPath, 'utf8')),
   );
+}
+
+/**
+ * The checked-in configuration of a game. PoE2's is one file with its leagues inside. The
+ * `COLLECTOR_*` repository variables are PoE1's: `COLLECTOR_LEAGUE` must not name PoE2's league too.
+ */
+export function loadGameConfig(game: GameId, env: ConfigEnv = process.env): CollectorConfig {
+  if (game === 'poe1') return loadConfig(undefined, env);
+  const root = findWorkspaceRoot(dirname(fileURLToPath(import.meta.url)));
+  const raw = JSON.parse(readFileSync(join(root, 'config', `${game}.json`), 'utf8')) as {
+    leagues?: unknown;
+  };
+  return parseConfig(raw, {}, raw.leagues);
 }

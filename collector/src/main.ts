@@ -33,11 +33,14 @@
  *                snapshots to the archive repo.
  *   leagues-status — the refresh-leagues workflow, after a successful refresh:
  *                record when it happened (status/<game>/leagues.json).
- *   economy    — the ECONOMY POE.NINJA workflow (hourly): cache every
- *                documented poe.ninja poe1 economy category into one file per
+ *   economy    — the ECONOMY POE.NINJA workflows (hourly): cache every
+ *                documented poe.ninja economy category into one file per
  *                league at economy/<league>.json. Talks to poe.ninja only —
  *                never GGG — and needs no collector config beyond the contact
  *                email for the User-Agent.
+ *
+ * COLLECTOR_GAME picks the game (default poe1). PoE2 has only the commands in
+ * POE2_COMMANDS; its data lives below `poe2/`.
  *
  * All GGG/R2 access is injected (systemClock, real-fetch HttpClient, S3
  * ObjectStore from R2_* env). The contact email is required (hard rule #1):
@@ -51,10 +54,13 @@ import { systemClock } from './rate-limit/clock.js';
 import { DEFAULT_LIMITER_CONFIG, RateLimiter } from './rate-limit/limiter.js';
 import { CheckpointStore } from './checkpoint/store.js';
 import { S3ObjectStore } from './checkpoint/s3-store.js';
-import type { ObjectStore } from './checkpoint/object-store.js';
+import { prefixedStore, type ObjectStore } from './checkpoint/object-store.js';
+import { gamePrefix, type GameId } from '@classolek/shared';
 import { createFetchHttpClient } from './http/fetch-client.js';
 import { discoverPublicIp } from './http/public-ip.js';
 import { LegacyCharacterSource, LegacyLadderSource } from './sources/legacy.js';
+import { OfficialPoe2LadderSource, fetchServiceToken, oauthUserAgent } from './sources/official.js';
+import type { HttpClient, LadderSource } from './sources/types.js';
 import { Coordinator } from './run/coordinator.js';
 import { RosterBuilder } from './run/build-roster.js';
 import { SnapshotCreator, liveSnapshots } from './run/create-snapshot.js';
@@ -67,7 +73,12 @@ import { runRetention } from './retention/retention.js';
 import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
 import { resetAbortedCheckpoints, shouldResetAborted } from './reset-aborted.js';
-import { resolveRunConfig, serializeRunConfig, type ResolvedConfig } from './ops/panel-config.js';
+import {
+  gameOf,
+  resolveRunConfig,
+  serializeRunConfig,
+  type ResolvedConfig,
+} from './ops/panel-config.js';
 import {
   writeActiveConfig,
   writeEconomyStatus,
@@ -110,9 +121,19 @@ function makeObjectStore(): ObjectStore {
   });
 }
 
-function statusContext(store: ObjectStore): StatusContext {
+/** What a command works on. */
+interface Run {
+  game: GameId;
+  /** The game's own data. */
+  store: ObjectStore;
+  /** The whole bucket, for `config/` and `status/`. */
+  bucket: ObjectStore;
+}
+
+function statusContext({ bucket, game }: Run): StatusContext {
   return {
-    store,
+    store: bucket,
+    game,
     now: () => systemClock.now(),
     runId: process.env['GITHUB_RUN_ID']?.trim() ?? '',
     log: (message) => console.log(`[status] ${message}`),
@@ -149,13 +170,24 @@ function makeFinalizerFactory(
     );
 }
 
-async function buildRoster(config: CollectorConfig, store: ObjectStore): Promise<number> {
-  const userAgent = buildUserAgent();
+async function ladderSourceFor(game: GameId, http: HttpClient): Promise<LadderSource> {
+  if (game === 'poe1') return new LegacyLadderSource(http, { userAgent: buildUserAgent() });
+  const client = {
+    id: requireEnv('POE_OAUTH_CLIENT_ID'),
+    secret: requireEnv('POE_OAUTH_CLIENT_SECRET'),
+  };
+  const userAgent = oauthUserAgent(client.id, requireEnv('COLLECTOR_CONTACT_EMAIL'));
+  const token = await fetchServiceToken(http, client, userAgent);
+  return new OfficialPoe2LadderSource(http, { userAgent, token });
+}
+
+async function buildRoster(config: CollectorConfig, run: Run): Promise<number> {
+  const { game, store } = run;
   const http = createFetchHttpClient();
   const limiter = new RateLimiter(systemClock, DEFAULT_LIMITER_CONFIG);
   const builder = new RosterBuilder(config, {
     clock: systemClock,
-    ladderSource: new LegacyLadderSource(http, { userAgent }),
+    ladderSource: await ladderSourceFor(game, http),
     objectStore: store,
     limiter,
     publicIp: await discoverPublicIp(),
@@ -164,11 +196,11 @@ async function buildRoster(config: CollectorConfig, store: ObjectStore): Promise
 
   const summary = await builder.runOnce();
   emitSummary(renderBuildSummary(summary, limiter.toMemory()));
-  await writeRosterStatus(statusContext(store), config.league, summary);
+  await writeRosterStatus(statusContext(run), config.league, summary);
   return buildExitCode(summary);
 }
 
-async function createSnapshot(config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function createSnapshot(config: CollectorConfig, { store }: Run): Promise<number> {
   const checkpointStore = new CheckpointStore(store);
   if (shouldResetAborted(process.env['COLLECTOR_RESET_ABORTED'])) {
     const cleared = await resetAbortedCheckpoints(checkpointStore);
@@ -198,7 +230,7 @@ async function createSnapshot(config: CollectorConfig, store: ObjectStore): Prom
  * advisory — the creator re-checks under the concurrency group — but it keeps
  * pointless new-snapshot runs from occupying the group's single pending slot.
  */
-async function snapshotIdle(_config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function snapshotIdle(_config: CollectorConfig, { store }: Run): Promise<number> {
   const checkpointStore = new CheckpointStore(store);
   const live = liveSnapshots(await checkpointStore.listAll());
   emitSummary(
@@ -212,9 +244,10 @@ async function snapshotIdle(_config: CollectorConfig, store: ObjectStore): Promi
 
 async function coordinate(
   config: CollectorConfig,
-  store: ObjectStore,
+  run: Run,
   resolved: ResolvedConfig,
 ): Promise<number> {
+  const { store } = run;
   const checkpointStore = new CheckpointStore(store);
   const league = await selectCollectLeague(checkpointStore, config.league);
   const coordinator = new Coordinator(
@@ -234,11 +267,11 @@ async function coordinate(
 
   const summary = await coordinator.runOnce();
   emitSummary(renderCoordinateSummary(summary, serializeRunConfig(resolved)));
-  await writeActiveConfig(statusContext(store), resolved);
+  await writeActiveConfig(statusContext(run), resolved);
   return coordinateExitCode();
 }
 
-async function work(config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function work(config: CollectorConfig, { store }: Run): Promise<number> {
   const userAgent = buildUserAgent();
   const http = createFetchHttpClient();
   const checkpointStore = new CheckpointStore(store);
@@ -283,7 +316,8 @@ async function work(config: CollectorConfig, store: ObjectStore): Promise<number
   return 0;
 }
 
-async function finalize(config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function finalize(config: CollectorConfig, run: Run): Promise<number> {
+  const { store } = run;
   const checkpointStore = new CheckpointStore(store);
   // Resolved for the league actually being finalized (which may be an
   // in-flight league, not config.league); unmapped league → loud failure.
@@ -292,11 +326,12 @@ async function finalize(config: CollectorConfig, store: ObjectStore): Promise<nu
 
   const summary = await finalizer.runOnce();
   emitSummary(renderFinalizeSummary(summary));
-  await writeSnapshotStatus(statusContext(store), await checkpointStore.load(league));
+  await writeSnapshotStatus(statusContext(run), await checkpointStore.load(league));
   return finalizeExitCode(summary);
 }
 
-async function retention(config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function retention(config: CollectorConfig, run: Run): Promise<number> {
+  const { store } = run;
   const summary = await runRetention(
     { budgetBytes: config.retentionBudgetBytes },
     {
@@ -318,21 +353,27 @@ async function retention(config: CollectorConfig, store: ObjectStore): Promise<n
     },
   );
   emitSummary(renderRetentionSummary(summary));
-  await writeStorageStatus(statusContext(store), summary);
+  await writeStorageStatus(statusContext(run), summary);
   return retentionExitCode(summary);
 }
 
-async function leaguesStatus(store: ObjectStore): Promise<number> {
-  await writeLeaguesStatus(statusContext(store));
+async function leaguesStatus(run: Run): Promise<number> {
+  await writeLeaguesStatus(statusContext(run));
   return 0;
 }
 
-async function economy(store: ObjectStore): Promise<number> {
+/** poe.ninja lists exactly the PoE2 leagues it has, so no second source narrows them. */
+async function economyLeagues(game: GameId, userAgent: string): Promise<string[]> {
+  const http = createFetchHttpClient();
+  const tracked = await fetchTrackedLeagues({ userAgent, game }, { http });
+  console.log(`[economy] tracked by poe.ninja: ${JSON.stringify(tracked)}`);
+  if (game === 'poe2') return tracked;
+
   // Which leagues to cache is derived from the Supabase leagues endpoint
   // (active temporary leagues + Standard) rather than hardcoded; a failure to
   // resolve it fails the run loudly so the alert job fires.
   const selected = await fetchEconomyLeagues(process.env, {
-    http: createFetchHttpClient(),
+    http,
     now: () => systemClock.now(),
   });
   console.log(`[economy] leagues from endpoint: ${JSON.stringify(selected)}`);
@@ -341,10 +382,7 @@ async function economy(store: ObjectStore): Promise<number> {
   // a challenge league (SSF, Ruthless, …) and poe.ninja carries none of them —
   // it answers 200-with-empty for an untracked league, so asking would burn a
   // full category pass per variant to cache nothing.
-  const userAgent = buildUserAgent();
-  const tracked = await fetchTrackedLeagues({ userAgent }, { http: createFetchHttpClient() });
   const leagues = restrictToTracked(selected, tracked);
-  console.log(`[economy] tracked by poe.ninja: ${JSON.stringify(tracked)}`);
   console.log(`[economy] caching: ${JSON.stringify(leagues)}`);
 
   // An empty intersection means the two sources disagree completely (a renamed
@@ -356,9 +394,15 @@ async function economy(store: ObjectStore): Promise<number> {
         `(${JSON.stringify(tracked)}).`,
     );
   }
+  return leagues;
+}
 
+async function economy(run: Run): Promise<number> {
+  const { game, store } = run;
+  const userAgent = buildUserAgent();
+  const leagues = await economyLeagues(game, userAgent);
   const collector = new EconomyCollector(
-    { userAgent, leagues },
+    { userAgent, game, leagues },
     {
       clock: systemClock,
       http: createFetchHttpClient(),
@@ -369,13 +413,13 @@ async function economy(store: ObjectStore): Promise<number> {
 
   const summary = await collector.runOnce();
   emitSummary(renderEconomySummary(summary));
-  await writeEconomyStatus(statusContext(store), summary);
+  await writeEconomyStatus(statusContext(run), summary);
   return economyExitCode(summary);
 }
 
 type ConfiguredHandler = (
   config: CollectorConfig,
-  store: ObjectStore,
+  run: Run,
   resolved: ResolvedConfig,
 ) => Promise<number>;
 
@@ -390,23 +434,31 @@ const HANDLERS: Record<string, ConfiguredHandler> = {
 };
 
 /** Steps that use no setting, so a bad one cannot stop them. */
-const PLAIN_HANDLERS: Record<string, (store: ObjectStore) => Promise<number>> = {
+const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
   economy,
   'leagues-status': leaguesStatus,
 };
 
+/** The other commands read characters from endpoints that answer with PoE1 data for PoE2 names. */
+const POE2_COMMANDS: readonly string[] = ['build-roster', 'economy', 'leagues-status'];
+
 async function main(): Promise<number> {
   const command = process.argv[2] ?? '';
+  const game = gameOf(process.env);
+  if (game === 'poe2' && !POE2_COMMANDS.includes(command)) {
+    throw new Error(`"${command}" does not exist for PoE2`);
+  }
   const plain = PLAIN_HANDLERS[command];
-  if (plain) return plain(makeObjectStore());
   const handler = HANDLERS[command];
-  if (!handler) {
+  if (!plain && !handler) {
     const known = [...Object.keys(HANDLERS), ...Object.keys(PLAIN_HANDLERS)].join(' | ');
     throw new Error(`unknown command "${command}" (expected ${known})`);
   }
-  const store = makeObjectStore();
-  const resolved = await resolveRunConfig(store);
-  return handler(resolved.config, store, resolved);
+  const bucket = makeObjectStore();
+  const run: Run = { game, bucket, store: prefixedStore(bucket, gamePrefix(game)) };
+  if (plain) return plain(run);
+  const resolved = await resolveRunConfig(bucket);
+  return handler!(resolved.config, run, resolved);
 }
 
 main()

@@ -12,10 +12,10 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), claude-diagnostics
+├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
-└── config/              # collector.json + leagues.json (league → tree version)
+└── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
 ```
 
 Scheduling model: the REAL cadence is an external cron scheduler that lives in a
@@ -26,8 +26,15 @@ every 10 min, skipping collect ticks while roster/new-snapshot runs are active
 back-to-back: build-roster triggers new-snapshot when no snapshot is live —
 there is no wall-clock snapshot cadence.
 
+**Two games.** `COLLECTOR_GAME` picks the game of a run; unset means PoE1, an unknown value stops it.
+PoE2 data has the keys of PoE1 below `poe2/` (`prefixedStore`), while `config/` and `status/` name the
+game themselves. PoE2 has leagues and economy, both from poe.ninja. Its roster (`poe2-build-roster.yml`)
+is written against GGG's documented ladder but unused: it needs an OAuth client. PoE2 characters have no
+source, so the snapshot commands refuse PoE2. **Never point a PoE1 GGG endpoint at PoE2:** they ignore
+`realm=poe2` and answer 200 with PoE1 data.
+
 **Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
-`config/*.json` here → repository Actions variables → `config/poe1.json` + `config/shared.json` in
+`config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in
 R2, saved by the panel → dispatch inputs (`collector/src/ops/panel-config.ts`). `coordinate`
 resolves them once per run and hands them to `work`, `finalize` and `archive`; no other job of that run may
 resolve its own. The `config/` objects in R2 belong to the panel: read them, never write them.

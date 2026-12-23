@@ -17,7 +17,7 @@ import type { WorkerSummary } from './run/worker.js';
 import type { FinalizeSummary } from './run/finalize.js';
 import type { TransformSummary } from './transform/transform.js';
 import type { RetentionSummary } from './retention/retention.js';
-import type { EconomySummary } from './economy/poe-ninja.js';
+import { economyComplete, type EconomySummary } from './economy/poe-ninja.js';
 
 /**
  * The coordinate→worker hand-off contract, in one place. snapshot.yml fans the
@@ -76,7 +76,7 @@ export function finalizeExitCode(summary: FinalizeSummary): number {
  * cache was kept) — the alert job surfaces it and the next fire retries.
  */
 export function economyExitCode(summary: EconomySummary): number {
-  return summary.leagues.every((league) => league.written) ? 0 : 1;
+  return economyComplete(summary) ? 0 : 1;
 }
 
 export interface RenderedSummary {
@@ -410,7 +410,7 @@ export function renderEconomySummary(summary: EconomySummary): RenderedSummary {
     league.league,
     league.categoriesFetched,
     league.failures.length,
-    league.written ? 'written' : 'kept last good file',
+    league.written ? 'written' : league.empty ? 'no prices, skipped' : 'kept last good file',
   ]);
   const blocks = [
     '## Economy poe.ninja cache',
@@ -428,7 +428,7 @@ export function renderEconomySummary(summary: EconomySummary): RenderedSummary {
     markdown: blocks.join('\n'),
     outputs: {
       leagues_written: String(summary.leagues.filter((l) => l.written).length),
-      leagues_failed: String(summary.leagues.filter((l) => !l.written).length),
+      leagues_failed: String(summary.leagues.filter((l) => !l.written && !l.empty).length),
     },
     json: { kind: 'economy', ...summary },
   };

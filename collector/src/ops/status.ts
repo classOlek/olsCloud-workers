@@ -17,18 +17,20 @@
  *
  * Writing a status never fails a run: the data it describes is already stored.
  */
-import type { SnapshotManifest } from '@classolek/shared';
+import type { GameId, SnapshotManifest } from '@classolek/shared';
 import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.js';
-import type { EconomySummary } from '../economy/poe-ninja.js';
+import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
-import { GAME, type ResolvedConfig } from './panel-config.js';
+import type { ResolvedConfig } from './panel-config.js';
 
-export const statusKey = (name: string, scope: string = GAME): string =>
+export const statusKey = (name: string, scope: GameId | 'shared'): string =>
   `status/${scope}/${name}.json`;
 
 export interface StatusContext {
+  /** The whole bucket: status keys name their game themselves. */
   store: ObjectStore;
+  game: GameId;
   now: () => number;
   /** GITHUB_RUN_ID, or empty for a local run. */
   runId: string;
@@ -63,7 +65,7 @@ export function writeRosterStatus(
   league: string,
   summary: BuildSummary,
 ): Promise<void> {
-  return write(ctx, statusKey('roster'), () =>
+  return write(ctx, statusKey('roster', ctx.game), () =>
     summary.stopReason === 'built'
       ? {
           league,
@@ -80,7 +82,7 @@ export function writeSnapshotStatus(
   ctx: StatusContext,
   manifest: SnapshotManifest | undefined,
 ): Promise<void> {
-  const key = statusKey('snapshots');
+  const key = statusKey('snapshots', ctx.game);
   return write(ctx, key, async (now) => {
     if (!manifest) return undefined;
     const { ok, private: hidden, dead, skipped } = manifest.outcomes;
@@ -110,14 +112,14 @@ export function writeSnapshotStatus(
 }
 
 export function writeEconomyStatus(ctx: StatusContext, summary: EconomySummary): Promise<void> {
-  return write(ctx, statusKey('economy'), () => {
-    const complete = summary.leagues.length > 0 && summary.leagues.every((l) => l.written);
-    return complete ? { leagues: summary.leagues.map((l) => l.league) } : undefined;
+  return write(ctx, statusKey('economy', ctx.game), () => {
+    if (!economyComplete(summary)) return undefined;
+    return { leagues: summary.leagues.filter((l) => l.written).map((l) => l.league) };
   });
 }
 
 export function writeLeaguesStatus(ctx: StatusContext): Promise<void> {
-  return write(ctx, statusKey('leagues'), () => ({}));
+  return write(ctx, statusKey('leagues', ctx.game), () => ({}));
 }
 
 export function writeStorageStatus(ctx: StatusContext, summary: RetentionSummary): Promise<void> {
@@ -129,7 +131,7 @@ export function writeStorageStatus(ctx: StatusContext, summary: RetentionSummary
 
 /** The values the newest collect run is using, so the panel never has to guess a default. */
 export function writeActiveConfig(ctx: StatusContext, resolved: ResolvedConfig): Promise<void> {
-  return write(ctx, statusKey('active-config'), () => ({
+  return write(ctx, statusKey('active-config', ctx.game), () => ({
     revisions: resolved.revisions,
     values: resolved.config,
   }));

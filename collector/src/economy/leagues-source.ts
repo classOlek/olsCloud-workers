@@ -107,7 +107,8 @@ export async function fetchEconomyLeagues(
 ): Promise<string[]> {
   const key = requiredEnv(env, 'SUPABASE_SERVICE_ROLE_KEY');
   const endpoint = resolveLeaguesEndpoint(env);
-  const url = `${endpoint}?select=id,category_id,start_at,end_at`;
+  // The table holds PoE2's leagues too, and both games have a "Standard".
+  const url = `${endpoint}?select=id,category_id,start_at,end_at&realm=eq.pc`;
 
   const res = await deps.http({
     url,

@@ -2,8 +2,8 @@
  * The configuration one run uses, resolved from every place a value can come from.
  *
  * Later wins:
- *   1. config/collector.json + config/leagues.json (checked in)
- *   2. repository Actions variables (`COLLECTOR_*`, see config-file.ts)
+ *   1. config/collector.json + config/leagues.json, or config/poe2.json for PoE2 (checked in)
+ *   2. for PoE1, repository Actions variables (`COLLECTOR_*`, see config-file.ts)
  *   3. the dashboard's admin panel: config/<game>.json and config/shared.json in R2
  *   4. the inputs of a manual dispatch (`COLLECTOR_INPUT_LEAGUE` / `_DEPTH`)
  *
@@ -14,19 +14,22 @@
  * `coordinate` step therefore resolves the configuration once and hands it to the other jobs as
  * `COLLECTOR_RUN_CONFIG`; a job that is given one uses it and reads nothing else.
  */
+import type { GameId } from '@classolek/shared';
 import { getJson, type ObjectStore } from '../checkpoint/object-store.js';
 import {
-  loadConfig,
+  loadGameConfig,
   parseConfig,
   parseLeagues,
   type CollectorConfig,
   type ConfigEnv,
 } from '../config-file.js';
 
-export type GameId = 'poe1' | 'poe2';
-
-/** The game this collector's code reads. A second game gets its own config object. */
-export const GAME: GameId = 'poe1';
+/** The game of this run. An unknown name stops it, so that no game is collected as the other. */
+export function gameOf(env: ConfigEnv): GameId {
+  const game = env['COLLECTOR_GAME']?.trim() || 'poe1';
+  if (game !== 'poe1' && game !== 'poe2') throw new Error(`unknown COLLECTOR_GAME: ${game}`);
+  return game;
+}
 
 export const RUN_CONFIG_ENV = 'COLLECTOR_RUN_CONFIG';
 
@@ -93,7 +96,7 @@ function readDocument(
 export async function resolveRunConfig(
   store: ObjectStore,
   env: ConfigEnv = process.env,
-  base: CollectorConfig = loadConfig(undefined, env),
+  base: CollectorConfig = loadGameConfig(gameOf(env), env),
 ): Promise<ResolvedConfig> {
   const handed = env[RUN_CONFIG_ENV];
   if (handed !== undefined) {
@@ -103,7 +106,7 @@ export async function resolveRunConfig(
     return parseHandedConfig(handed);
   }
 
-  const gameKey = panelConfigKey(GAME);
+  const gameKey = panelConfigKey(gameOf(env));
   const sharedKey = panelConfigKey('shared');
   const [gameDoc, sharedDoc] = await Promise.all([
     getJson<PanelDocument>(store, gameKey),

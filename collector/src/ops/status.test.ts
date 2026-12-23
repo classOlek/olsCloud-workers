@@ -16,6 +16,7 @@ function setup(): { ctx: StatusContext; at: (minutes: number) => StatusContext; 
   const logs: string[] = [];
   const at = (minutes: number): StatusContext => ({
     store,
+    game: 'poe1',
     now: () => T0 + minutes * 60_000,
     runId: '42',
     log: (message) => logs.push(message),
@@ -110,6 +111,23 @@ describe('the other statuses', () => {
     expect(await read(ctx, 'economy')).toBeUndefined();
     await writeEconomyStatus(ctx, { requestCount: 1, leagues: [league('A', true)] });
     expect(await read(ctx, 'economy')).toMatchObject({ leagues: ['A'] });
+  });
+
+  it('a league without prices does not hold the economy status back', async () => {
+    const { ctx } = setup();
+    const none = { categoriesFetched: 0, failures: [], written: false };
+    await writeEconomyStatus(
+      { ...ctx, game: 'poe2' },
+      {
+        requestCount: 3,
+        leagues: [
+          { ...none, league: 'A', written: true },
+          { ...none, league: 'B', empty: true },
+        ],
+      },
+    );
+    expect(await getJson(ctx.store, 'status/poe2/economy.json')).toMatchObject({ leagues: ['A'] });
+    expect(await read(ctx, 'economy')).toBeUndefined();
   });
 
   it('a failed write is logged and does not fail the run', async () => {

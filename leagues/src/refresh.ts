@@ -1,6 +1,8 @@
 /**
- * LEAGUES REFRESH: fetch the Path of Exile "main" leagues and upsert them into
- * Supabase.
+ * LEAGUES REFRESH: fetch the leagues of one game and upsert them into Supabase.
+ * PoE1's come from GGG's public API. That API ignores `realm=poe2` and answers
+ * with PoE1's leagues, so PoE2's come from poe.ninja's league index, which has
+ * only their names.
  *
  * This is the external replacement for the former in-database refresh pipeline
  * that lived in the Supabase project (pg_cron + pg_net). The job runs in GitHub
@@ -43,11 +45,14 @@ export interface RefreshEnv {
   supabaseUrl: string;
   /** service_role key — the only role granted execute on upsert_leagues. */
   serviceRoleKey: string;
+  game: 'poe1' | 'poe2';
   /** Reachable contact address, embedded in the User-Agent (hard rule #1). */
   contactEmail: string;
 }
 
 export const POE_LEAGUES_URL = 'https://api.pathofexile.com/leagues?type=main&realm=pc';
+
+export const POE2_LEAGUES_URL = 'https://poe.ninja/poe2/api/economy/leagues';
 
 const MAX_ATTEMPTS = 4;
 
@@ -66,7 +71,9 @@ export function resolveEnv(source: Record<string, string | undefined>): RefreshE
   const serviceRoleKey = required(source, 'SUPABASE_SERVICE_ROLE_KEY');
   const contactEmail = required(source, 'COLLECTOR_CONTACT_EMAIL');
   const supabaseUrl = resolveSupabaseUrl(source);
-  return { supabaseUrl, serviceRoleKey, contactEmail };
+  const game = source.COLLECTOR_GAME?.trim() || 'poe1';
+  if (game !== 'poe1' && game !== 'poe2') throw new Error(`Unknown COLLECTOR_GAME: ${game}`);
+  return { supabaseUrl, serviceRoleKey, contactEmail, game };
 }
 
 /**
@@ -136,19 +143,38 @@ async function withRetries<T>(
   throw lastError;
 }
 
-/** Fetch the "main" leagues array from the PoE API. */
+/** Fetch the leagues of the run's game, as `upsert_leagues` takes them. */
 export async function fetchLeagues(deps: RefreshDeps, env: RefreshEnv): Promise<unknown[]> {
+  if (env.game === 'poe2') return toPoe2Rows(await fetchArray(deps, env, POE2_LEAGUES_URL));
+  return fetchArray(deps, env, POE_LEAGUES_URL);
+}
+
+/**
+ * The realm must be set: without it the RPC assumes `pc` and overwrites PoE1's league of the same
+ * name ("Standard" exists in both games).
+ */
+function toPoe2Rows(index: unknown[]): unknown[] {
+  if (index.length === 0) throw new Error('poe.ninja lists no PoE2 leagues');
+  return index.map((entry) => {
+    const { id, name } = (entry ?? {}) as { id?: unknown; name?: unknown };
+    if (typeof id !== 'string' || id === '') throw new Error('poe.ninja sent a league without id');
+    return { id, name: typeof name === 'string' ? name : id, realm: 'poe2' };
+  });
+}
+
+async function fetchArray(deps: RefreshDeps, env: RefreshEnv, url: string): Promise<unknown[]> {
+  const host = new URL(url).host;
   return withRetries('fetch leagues', deps, async () => {
-    const res = await deps.fetch(POE_LEAGUES_URL, {
+    const res = await deps.fetch(url, {
       headers: { 'User-Agent': userAgent(env.contactEmail), Accept: 'application/json' },
     });
     if (!res.ok) {
-      throw new HttpError(`PoE API returned HTTP ${res.status}`, res.status);
+      throw new HttpError(`${host} returned HTTP ${res.status}`, res.status);
     }
     const payload = await res.json();
     if (!Array.isArray(payload)) {
       // A non-array body is a contract violation, not a transient blip.
-      throw new HttpError('PoE API returned a non-array body', undefined, true);
+      throw new HttpError(`${host} returned a non-array body`, undefined, true);
     }
     return payload;
   });
@@ -183,7 +209,7 @@ export async function upsertLeagues(
 /** Fetch the leagues and upsert them; returns the rows-written count. */
 export async function runRefresh(deps: RefreshDeps, env: RefreshEnv): Promise<number> {
   const payload = await fetchLeagues(deps, env);
-  deps.log(`Fetched ${payload.length} leagues from the PoE API.`);
+  deps.log(`Fetched ${payload.length} ${env.game} leagues.`);
   const upserted = await upsertLeagues(deps, env, payload);
   deps.log(`upsert_leagues wrote ${upserted} rows.`);
   return upserted;

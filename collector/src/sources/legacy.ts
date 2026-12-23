@@ -14,6 +14,7 @@ import type {
   CharacterQuery,
   CharacterSource,
   HttpClient,
+  HttpRequest,
   LadderEntry,
   LadderQuery,
   LadderResult,
@@ -45,30 +46,39 @@ export class LegacyLadderSource implements LadderSource {
     this.base = config.ladderBaseUrl ?? DEFAULT_LADDER_BASE;
   }
 
-  async fetchPage(query: LadderQuery): Promise<Observed<LadderResult>> {
+  fetchPage(query: LadderQuery): Promise<Observed<LadderResult>> {
     // The legacy ladder endpoint keys the league on `id`, not `league`; a
     // `league=` query is rejected with 400 `{"error":{"code":2,"message":"Invalid
     // query"}}`, which classifies as a fatal client error and aborts the whole
     // snapshot on ladder page 0 (see the regression test in legacy.test.ts).
     const url = `${this.base}?id=${encode(query.league)}&offset=${query.offset}&limit=${query.limit}`;
-    const res = await this.http({ url, headers: { 'user-agent': this.config.userAgent } });
-    const category = classifyResponse(res);
-    const observation = observationFor(res, category);
+    return fetchLadder(this.http, { url, headers: { 'user-agent': this.config.userAgent } });
+  }
+}
 
-    switch (category.tag) {
-      case 'json':
-        return { result: toLadderResult(category.data), observation };
-      case 'rate_limited':
-        return { result: { kind: 'rate_limited' }, observation };
-      case 'challenge':
-        return { result: { kind: 'retryable', reason: 'challenge' }, observation };
-      case 'server_error':
-        return { result: { kind: 'retryable', reason: 'server' }, observation };
-      // Ladder is not per-profile: a 403/404/other here is a misconfiguration,
-      // not a skippable profile, so it is fatal to the run.
-      default:
-        return { result: { kind: 'fatal', status: res.status }, observation };
-    }
+/** One ladder page. `pick` finds the ladder object in the response. */
+export async function fetchLadder(
+  http: HttpClient,
+  request: HttpRequest,
+  pick: (data: unknown) => unknown = (data) => data,
+): Promise<Observed<LadderResult>> {
+  const res = await http(request);
+  const category = classifyResponse(res);
+  const observation = observationFor(res, category);
+
+  switch (category.tag) {
+    case 'json':
+      return { result: toLadderResult(pick(category.data)), observation };
+    case 'rate_limited':
+      return { result: { kind: 'rate_limited' }, observation };
+    case 'challenge':
+      return { result: { kind: 'retryable', reason: 'challenge' }, observation };
+    case 'server_error':
+      return { result: { kind: 'retryable', reason: 'server' }, observation };
+    // Ladder is not per-profile: a 403/404/other here is a misconfiguration,
+    // not a skippable profile, so it is fatal to the run.
+    default:
+      return { result: { kind: 'fatal', status: res.status }, observation };
   }
 }
 

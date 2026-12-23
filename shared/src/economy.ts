@@ -1,3 +1,5 @@
+import type { GameId } from './r2-paths.js';
+
 /**
  * poe.ninja economy snapshot contract (economy/<league>.json, public).
  *
@@ -19,6 +21,7 @@ export const ECONOMY_SCHEMA_VERSION = 1;
  *   exchange      — /poe1/api/economy/exchange/current/overview
  *   stashItem     — /poe1/api/economy/stash/current/item/overview
  *   stashCurrency — /poe1/api/economy/stash/current/currency/overview
+ * PoE2 has the first two, under /poe2/. Its stashCurrency group is always empty.
  */
 export type EconomyEndpointKey = 'exchange' | 'stashItem' | 'stashCurrency';
 
@@ -28,10 +31,10 @@ export const ECONOMY_ENDPOINT_KEYS: readonly EconomyEndpointKey[] = [
   'stashCurrency',
 ];
 
-/** The economy cache file at economy/<league>.json (public). */
+/** The economy cache file at economy/<league>.json, below the game's prefix (public). */
 export interface EconomySnapshotFile {
   schemaVersion: typeof ECONOMY_SCHEMA_VERSION;
-  game: 'poe1';
+  game: GameId;
   league: string;
   /** When this fetch pass ran; every category was fetched within one pass. */
   fetchedAt: string;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore, putJson } from '../checkpoint/object-store.js';
 import { parseConfig, type CollectorConfig } from '../config-file.js';
-import { RUN_CONFIG_ENV, resolveRunConfig, serializeRunConfig } from './panel-config.js';
+import { gameOf, RUN_CONFIG_ENV, resolveRunConfig, serializeRunConfig } from './panel-config.js';
 
 const base: CollectorConfig = parseConfig(
   {
@@ -70,6 +70,28 @@ describe('resolveRunConfig', () => {
       'config/shared.json': { revision: 1, values: { keepRecentDetail: 6 } },
     });
     expect((await resolveRunConfig(store, {}, base)).config).toEqual(base);
+  });
+
+  it('takes PoE2 from its own file and object, never from PoE1’s repository variables', async () => {
+    const store = await storeWith({
+      'config/poe1.json': { revision: 3, values: { league: 'Mirage' } },
+      'config/poe2.json': { revision: 2, values: { depth: 900 } },
+      'config/shared.json': { revision: 1, values: { retentionBudgetBytes: 8e9 } },
+    });
+    const { config, revisions } = await resolveRunConfig(store, {
+      COLLECTOR_GAME: 'poe2',
+      COLLECTOR_LEAGUE: 'Covens',
+      COLLECTOR_LEAGUES: '{"Covens":"3.30"}',
+    });
+    expect(revisions).toEqual({ game: 2, shared: 1 });
+    expect(config).toMatchObject({ depth: 900, retentionBudgetBytes: 8e9 });
+    expect(config.leagues).toHaveProperty([config.league]);
+    expect(config.leagues).not.toHaveProperty('Covens');
+  });
+
+  it('stops on a game it does not know', () => {
+    expect(gameOf({})).toBe('poe1');
+    expect(() => gameOf({ COLLECTOR_GAME: 'PoE2' })).toThrow(/unknown COLLECTOR_GAME/);
   });
 
   it.each([

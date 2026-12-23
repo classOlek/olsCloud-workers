@@ -1,0 +1,22 @@
+{
+  "league": "Conquerors of Wraeclast",
+  "depth": 1000,
+  "ladderPageSize": 500,
+  "maxRunMillis": 600000,
+  "maxWaitMillis": 300000,
+  "maxAttempts": 3,
+  "workerCount": 4,
+  "earlyStopQuorum": 0,
+  "collectCooldownMinutes": 30,
+  "abortCooldownHours": 6,
+  "paceFileTtlHours": 3,
+  "maxTransformAttempts": 3,
+  "treeUrl": "https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/{version}/tree.json",
+  "retentionBudgetBytes": 9000000000,
+  "archiveEnabled": true,
+  "archiveRepo": "classOlek/olsCloud-archive",
+  "archiveMaxPerRun": 10,
+  "leagues": {
+    "Conquerors of Wraeclast": "1_0"
+  }
+}

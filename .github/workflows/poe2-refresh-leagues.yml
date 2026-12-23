@@ -1,0 +1,92 @@
+name: POE2 REFRESH leagues
+
+# refresh-leagues.yml for PoE2: poe.ninja's PoE2 league index into the same
+# Supabase table, as realm `poe2`. Dispatched hourly by olsCloud-cron.
+on:
+  workflow_dispatch: {}
+
+# One refresh at a time; queue rather than overlap (upserts are idempotent).
+concurrency:
+  group: poe2-refresh-leagues
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  COLLECTOR_GAME: poe2
+  # Base Supabase URL (public, not a secret) — supplied via a repo variable so
+  # the target project is not hardcoded in this public repo. Required: the
+  # refresh throws if neither SUPABASE_URL nor SUPABASE_PROJECT_REF is set.
+  SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+  # Alternative to SUPABASE_URL: just the project ref, also from a repo variable.
+  SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+  # The only credential. service_role bypasses RLS and is the sole role granted
+  # execute on upsert_leagues (revoked from public/anon/authenticated).
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  # Identifiable User-Agent contact address (hard rule #1). The refresh throws
+  # without it — a misconfigured run fails loudly.
+  COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch PoE2 leagues and upsert into Supabase
+        run: pnpm --filter @pou/leagues run refresh
+
+      # Tells the dashboard's admin panel and the stale alerts that the list is
+      # fresh. The credentials are scoped to this step: the refresh needs none.
+      - name: Record the refresh
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: pnpm --filter @pou/collector run leagues-status
+
+  # One open issue per title. The title shares no search with the PoE1 workflow's.
+  alert:
+    needs: [refresh]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="PoE2 league list not updated"
+          LABEL="collector-alert"
+          gh label create "$LABEL" --repo "${{ github.repository }}" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          BODY="A POE2 REFRESH leagues fire failed (the poe.ninja fetch or the upsert_leagues RPC did not complete).
+
+          - Run: $RUN_URL
+          - Commit: ${{ github.sha }}
+          - When: $(date -u +%FT%TZ)
+
+          Check the run's logs for the failing request and status."
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --label "$LABEL" --body "$BODY"
+          fi

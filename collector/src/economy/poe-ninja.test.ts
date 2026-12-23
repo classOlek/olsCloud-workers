@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EconomySnapshotFile } from '@classolek/shared';
+import type { EconomySnapshotFile, GameId } from '@classolek/shared';
 import { ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
 import type { HttpRequest, HttpResponse } from '../sources/types.js';
 import { MemoryObjectStore, getJson } from '../checkpoint/object-store.js';
@@ -9,7 +9,7 @@ import {
   EconomyCollector,
   fetchTrackedLeagues,
   POE1_ECONOMY_ENDPOINTS,
-  POE1_ECONOMY_LEAGUES_PATH,
+  POE2_ECONOMY_ENDPOINTS,
 } from './poe-ninja.js';
 
 const BASE = 'https://ninja.test';
@@ -35,11 +35,12 @@ function makeHttp(rules: (req: HttpRequest) => HttpResponse | undefined = () => 
 function makeCollector(
   http: (req: HttpRequest) => Promise<HttpResponse>,
   store: MemoryObjectStore,
-  overrides: { leagues?: string[]; maxAttempts?: number } = {},
+  overrides: { leagues?: string[]; maxAttempts?: number; game?: GameId } = {},
 ) {
   return new EconomyCollector(
     {
       userAgent: UA,
+      game: overrides.game ?? 'poe1',
       baseUrl: BASE,
       leagues: overrides.leagues ?? ['Mirage', 'Standard'],
       maxAttempts: overrides.maxAttempts ?? 3,
@@ -158,6 +159,47 @@ describe('EconomyCollector', () => {
   });
 });
 
+describe('EconomyCollector for PoE2', () => {
+  const collect = (http: Parameters<typeof makeCollector>[0], store: MemoryObjectStore) =>
+    makeCollector(http, store, { game: 'poe2', leagues: ['Dawn', 'Standard'] }).runOnce();
+  /** What poe.ninja answers for a league or a type it has nothing for. */
+  const nothing = { status: 200, headers: {}, body: '{"core":{},"lines":[],"items":[]}' };
+
+  it('caches the PoE2 categories and leaves a league without prices after one request', async () => {
+    const { http, requests } = makeHttp((req) =>
+      req.url.includes('league=Standard') ? nothing : undefined,
+    );
+    const store = new MemoryObjectStore();
+    const summary = await collect(http, store);
+
+    const file = await getJson<EconomySnapshotFile>(store, economyPath('Dawn'));
+    expect(file).toMatchObject({ game: 'poe2', league: 'Dawn' });
+    const [exchange, stash] = POE2_ECONOMY_ENDPOINTS;
+    expect(Object.keys(file!.categories.exchange)).toEqual(exchange!.types);
+    expect(Object.keys(file!.categories.stashItem)).toEqual(stash!.types);
+    expect(file!.categories.stashCurrency).toEqual({});
+    expect(requests.every((req) => req.url.startsWith(`${BASE}/poe2/api/economy/`))).toBe(true);
+    expect(requests.filter((req) => req.url.includes('league=Standard'))).toHaveLength(1);
+    expect(store.keys()).toEqual([economyPath('Dawn')]);
+    expect(economyExitCode(summary)).toBe(0);
+  });
+
+  it('keeps an empty category of a league that has prices', async () => {
+    const { http } = makeHttp((req) => (req.url.includes('type=Verisium') ? nothing : undefined));
+    const summary = await collect(http, new MemoryObjectStore());
+    expect(summary.leagues.map((l) => l.written)).toEqual([true, true]);
+  });
+
+  it('fails when no league has prices, or when the only failure hides behind an empty one', async () => {
+    const allEmpty = await collect(makeHttp(() => nothing).http, new MemoryObjectStore());
+    expect(economyExitCode(allEmpty)).toBe(1);
+    const { http } = makeHttp((req) =>
+      req.url.includes('league=Standard') ? nothing : { status: 500, headers: {}, body: '' },
+    );
+    expect(economyExitCode(await collect(http, new MemoryObjectStore()))).toBe(1);
+  });
+});
+
 describe('fetchTrackedLeagues', () => {
   /** Fake index: records the request, serves a canned response. */
   function makeIndexHttp(res: HttpResponse) {
@@ -179,11 +221,14 @@ describe('fetchTrackedLeagues', () => {
   it('reads the league ids from the index, with the identifiable User-Agent', async () => {
     const { http, requests } = makeIndexHttp({ status: 200, headers: {}, body: index });
 
-    const leagues = await fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http });
+    const leagues = await fetchTrackedLeagues(
+      { userAgent: UA, game: 'poe1', baseUrl: BASE },
+      { http },
+    );
 
     expect(leagues).toEqual(['Allflame', 'Hardcore Allflame', 'Standard', 'Hardcore']);
     expect(requests).toHaveLength(1);
-    expect(requests[0]!.url).toBe(`${BASE}${POE1_ECONOMY_LEAGUES_PATH}`);
+    expect(requests[0]!.url).toBe(`${BASE}/poe1/api/economy/leagues`);
     expect(requests[0]!.headers['user-agent']).toBe(UA);
   });
 
@@ -191,38 +236,38 @@ describe('fetchTrackedLeagues', () => {
     const body = JSON.stringify([{ id: 'Standard' }, { name: 'no id' }, { id: '' }, 'bare', null]);
     const { http } = makeIndexHttp({ status: 200, headers: {}, body });
 
-    expect(await fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http })).toEqual([
-      'Standard',
-    ]);
+    expect(
+      await fetchTrackedLeagues({ userAgent: UA, game: 'poe1', baseUrl: BASE }, { http }),
+    ).toEqual(['Standard']);
   });
 
   // Every unusable response throws: a wrong league set must fail the run (and
   // fire its alert), never silently narrow or widen coverage.
   it('throws on a non-200 response', async () => {
     const { http } = makeIndexHttp({ status: 503, headers: {}, body: 'upstream down' });
-    await expect(fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http })).rejects.toThrow(
-      /HTTP 503/,
-    );
+    await expect(
+      fetchTrackedLeagues({ userAgent: UA, game: 'poe1', baseUrl: BASE }, { http }),
+    ).rejects.toThrow(/HTTP 503/);
   });
 
   it('throws on invalid JSON', async () => {
     const { http } = makeIndexHttp({ status: 200, headers: {}, body: '<html>' });
-    await expect(fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http })).rejects.toThrow(
-      /invalid JSON/,
-    );
+    await expect(
+      fetchTrackedLeagues({ userAgent: UA, game: 'poe1', baseUrl: BASE }, { http }),
+    ).rejects.toThrow(/invalid JSON/);
   });
 
   it('throws on a non-array body', async () => {
     const { http } = makeIndexHttp({ status: 200, headers: {}, body: '{"leagues":[]}' });
-    await expect(fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http })).rejects.toThrow(
-      /non-array/,
-    );
+    await expect(
+      fetchTrackedLeagues({ userAgent: UA, game: 'poe1', baseUrl: BASE }, { http }),
+    ).rejects.toThrow(/non-array/);
   });
 
   it('throws on an index with no usable ids', async () => {
     const { http } = makeIndexHttp({ status: 200, headers: {}, body: '[]' });
-    await expect(fetchTrackedLeagues({ userAgent: UA, baseUrl: BASE }, { http })).rejects.toThrow(
-      /no league ids/,
-    );
+    await expect(
+      fetchTrackedLeagues({ userAgent: UA, game: 'poe1', baseUrl: BASE }, { http }),
+    ).rejects.toThrow(/no league ids/);
   });
 });

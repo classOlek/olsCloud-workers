@@ -1,5 +1,5 @@
 /**
- * ECONOMY POE.NINJA: cache every documented poe1 economy category from
+ * ECONOMY POE.NINJA: cache every documented economy category of one game from
  * https://poe.ninja/docs/api into ONE file per league (economy/<league>.json).
  *
  * poe.ninja's usage guidelines (not GGG's X-Rate-Limit protocol) apply here:
@@ -13,7 +13,7 @@
  * good file untouched and fails the run — a partially-overwritten cache would
  * silently drop categories readers already relied on.
  */
-import type { EconomyEndpointKey, EconomySnapshotFile } from '@classolek/shared';
+import type { EconomyEndpointKey, EconomySnapshotFile, GameId } from '@classolek/shared';
 import { ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
 import type { Clock } from '../rate-limit/clock.js';
 import type { HttpClient } from '../sources/types.js';
@@ -45,7 +45,7 @@ const DEFAULT_BASE_URL = 'https://poe.ninja';
  * full of nothing. Intersecting against this index up front is what keeps the
  * request budget proportional to the data that actually exists.
  */
-export const POE1_ECONOMY_LEAGUES_PATH = '/poe1/api/economy/leagues';
+export const economyLeaguesPath = (game: GameId): string => `/${game}/api/economy/leagues`;
 
 /**
  * Fetch the league ids poe.ninja tracks. Throws on any unusable response —
@@ -53,10 +53,10 @@ export const POE1_ECONOMY_LEAGUES_PATH = '/poe1/api/economy/leagues';
  * than quietly narrow or widen coverage.
  */
 export async function fetchTrackedLeagues(
-  config: { userAgent: string; baseUrl?: string },
+  config: { userAgent: string; game: GameId; baseUrl?: string },
   deps: { http: HttpClient },
 ): Promise<string[]> {
-  const url = `${config.baseUrl ?? DEFAULT_BASE_URL}${POE1_ECONOMY_LEAGUES_PATH}`;
+  const url = `${config.baseUrl ?? DEFAULT_BASE_URL}${economyLeaguesPath(config.game)}`;
   const res = await deps.http({ url, headers: { 'user-agent': config.userAgent } });
   if (res.status !== 200) {
     throw new Error(
@@ -85,16 +85,18 @@ export async function fetchTrackedLeagues(
   return ids;
 }
 
+export interface EconomyEndpoint {
+  key: EconomyEndpointKey;
+  path: string;
+  types: readonly string[];
+}
+
 /**
  * The documented poe1 endpoint groups and their accepted `type` values,
  * transcribed from https://poe.ninja/docs/api (there is no discovery endpoint
  * for the lists — the docs page is the contract).
  */
-export const POE1_ECONOMY_ENDPOINTS: readonly {
-  key: EconomyEndpointKey;
-  path: string;
-  types: readonly string[];
-}[] = [
+export const POE1_ECONOMY_ENDPOINTS: readonly EconomyEndpoint[] = [
   {
     key: 'exchange',
     path: '/poe1/api/economy/exchange/current/overview',
@@ -155,8 +157,57 @@ export const POE1_ECONOMY_ENDPOINTS: readonly {
   },
 ];
 
+/**
+ * PoE2's categories, each seen returning rows on 2026-12-23 (scripts/diagnostics/probe-poe2.ts).
+ * Prices are in divine orbs, not chaos. An unknown exchange type answers 200 with no lines, an
+ * unknown stash type 404.
+ */
+export const POE2_ECONOMY_ENDPOINTS: readonly EconomyEndpoint[] = [
+  {
+    key: 'exchange',
+    path: '/poe2/api/economy/exchange/current/overview',
+    types: [
+      'Currency',
+      'Fragments',
+      'Abyss',
+      'UncutGems',
+      'LineageSupportGems',
+      'Essences',
+      'SoulCores',
+      'Idols',
+      'Runes',
+      'Ritual',
+      'Expedition',
+      'Delirium',
+      'Breach',
+      'Verisium',
+    ],
+  },
+  {
+    key: 'stashItem',
+    path: '/poe2/api/economy/stash/current/item/overview',
+    types: [
+      'UniqueWeapons',
+      'UniqueArmours',
+      'UniqueAccessories',
+      'UniqueFlasks',
+      'UniqueCharms',
+      'UniqueJewels',
+      'UniqueSanctumRelics',
+      'UniqueTablets',
+      'PrecursorTablets',
+    ],
+  },
+];
+
+const ENDPOINTS: Record<GameId, readonly EconomyEndpoint[]> = {
+  poe1: POE1_ECONOMY_ENDPOINTS,
+  poe2: POE2_ECONOMY_ENDPOINTS,
+};
+
 export interface EconomyConfig {
   userAgent: string;
+  game: GameId;
   leagues?: readonly string[];
   /** Defaults to the real host; overridable so tests stay self-descriptive. */
   baseUrl?: string;
@@ -186,11 +237,26 @@ export interface EconomyLeagueResult {
   failures: EconomyCategoryFailure[];
   /** True when the complete snapshot replaced economy/<league>.json. */
   written: boolean;
+  /** poe.ninja lists the league but has no currency prices for it: not collected, not a failure. */
+  empty?: boolean;
 }
 
 export interface EconomySummary {
   leagues: EconomyLeagueResult[];
   requestCount: number;
+}
+
+/** Something was written, and every league that has prices was. */
+export function economyComplete(summary: EconomySummary): boolean {
+  return (
+    summary.leagues.some((league) => league.written) &&
+    summary.leagues.every((league) => league.written || league.empty === true)
+  );
+}
+
+function hasLines(overview: unknown): boolean {
+  const lines = (overview as { lines?: unknown } | null)?.lines;
+  return Array.isArray(lines) && lines.length > 0;
 }
 
 const DEFAULT_REQUEST_GAP_MILLIS = 300;
@@ -233,13 +299,19 @@ export class EconomyCollector {
     const failures: EconomyCategoryFailure[] = [];
     let fetched = 0;
 
-    for (const endpoint of POE1_ECONOMY_ENDPOINTS) {
+    for (const endpoint of ENDPOINTS[this.config.game]) {
       for (const type of endpoint.types) {
         const url =
           `${this.baseUrl}${endpoint.path}` +
           `?league=${encodeURIComponent(league)}&type=${encodeURIComponent(type)}`;
         const outcome = await this.fetchCategory(url);
         if (outcome.kind === 'ok') {
+          // PoE2's index lists leagues nobody trades in. Currency comes first and every economy has
+          // it, so one request is enough to know. PoE1 keeps writing what it is given.
+          if (this.config.game === 'poe2' && fetched === 0 && !hasLines(outcome.data)) {
+            this.deps.log(`${league}: no prices, skipped`);
+            return { league, categoriesFetched: 0, failures: [], written: false, empty: true };
+          }
           categories[endpoint.key][type] = outcome.data;
           fetched += 1;
         } else {
@@ -254,7 +326,7 @@ export class EconomyCollector {
     if (written) {
       const file: EconomySnapshotFile = {
         schemaVersion: ECONOMY_SCHEMA_VERSION,
-        game: 'poe1',
+        game: this.config.game,
         league,
         fetchedAt: new Date(this.deps.clock.now()).toISOString(),
         categories,

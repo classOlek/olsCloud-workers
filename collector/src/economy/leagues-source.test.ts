@@ -146,7 +146,7 @@ describe('fetchEconomyLeagues', () => {
 
     expect(leagues).toEqual(['Mirage', 'Standard']);
     expect(requests[0]!.url).toBe(
-      'https://abc.supabase.co/rest/v1/leagues?select=id,category_id,start_at,end_at',
+      'https://abc.supabase.co/rest/v1/leagues?select=id,category_id,start_at,end_at&realm=eq.pc',
     );
     expect(requests[0]!.headers.apikey).toBe('svc');
     expect(requests[0]!.headers.authorization).toBe('Bearer svc');

@@ -1,0 +1,82 @@
+name: POE2 ECONOMY
+
+# economy-poe-ninja.yml for PoE2: every PoE2 category of poe.ninja, one file per
+# league at poe2/economy/<league>.json in R2. The leagues come from poe.ninja's
+# own index; one without prices is skipped after a single request. Dispatched
+# hourly by olsCloud-cron.
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: poe2-economy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  COLLECTOR_GAME: poe2
+  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  # Identifiable User-Agent with a reachable contact address (poe.ninja asks
+  # for a descriptive UA identifying the app and a contact — same discipline
+  # as hard rule #1). The collector throws without it.
+  COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Fetch every category for every league sequentially and publish one
+      # economy file per league. Exits nonzero when any league's pass was
+      # incomplete (that league's previous file is kept untouched).
+      - name: Cache economy
+        run: pnpm --filter @pou/collector run economy
+
+  # One open issue per title. The title shares no search with the PoE1 workflow's.
+  alert:
+    needs: [cache]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="PoE2 economy not updated"
+          LABEL="collector-alert"
+          gh label create "$LABEL" --repo "${{ github.repository }}" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          BODY="A POE2 ECONOMY fire failed (a league's category pass was incomplete; its last good economy file was kept).
+
+          - Run: $RUN_URL
+          - Commit: ${{ github.sha }}
+          - When: $(date -u +%FT%TZ)
+
+          Check the run's job summary for the failed categories and reasons."
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --label "$LABEL" --body "$BODY"
+          fi

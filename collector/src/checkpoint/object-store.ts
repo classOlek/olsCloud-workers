@@ -19,6 +19,21 @@ export interface ObjectStore {
   listDetailed(prefix: string): Promise<ObjectInfo[]>;
 }
 
+/** The part of a store below `prefix`; callers never see the prefix. */
+export function prefixedStore(store: ObjectStore, prefix: string): ObjectStore {
+  if (prefix === '') return store;
+  return {
+    get: (key) => store.get(prefix + key),
+    put: (key, body) => store.put(prefix + key, body),
+    delete: (key) => store.delete(prefix + key),
+    listDetailed: async (under) =>
+      (await store.listDetailed(prefix + under)).map((info) => ({
+        key: info.key.slice(prefix.length),
+        size: info.size,
+      })),
+  };
+}
+
 /** Keys under a prefix, derived from the single listing method. */
 export async function listKeys(store: ObjectStore, prefix: string): Promise<string[]> {
   return (await store.listDetailed(prefix)).map((o) => o.key);

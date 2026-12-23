@@ -49,6 +49,7 @@ function env(overrides: Partial<RefreshEnv> = {}): RefreshEnv {
     supabaseUrl: 'https://proj.supabase.co',
     serviceRoleKey: 'svc-key',
     contactEmail: 'ops@example.com',
+    game: 'poe1',
     ...overrides,
   };
 }
@@ -77,6 +78,46 @@ describe('runRefresh', () => {
     expect(upsertCall?.init?.headers?.['apikey']).toBe('svc-key');
     const sent = JSON.parse(upsertCall?.init?.body ?? '{}') as { payload: unknown[] };
     expect(sent.payload).toEqual(LEAGUES);
+  });
+});
+
+describe('PoE2', () => {
+  // As poe.ninja answered on 2026-12-23, shortened.
+  const INDEX = [
+    { id: 'Conquerors of Wraeclast', name: 'Conquerors of Wraeclast' },
+    { id: 'Standard', name: 'Standard' },
+  ];
+
+  it('marks every row as PoE2, so that PoE1’s "Standard" is not overwritten', async () => {
+    const { fetch, calls } = makeFetch((url) =>
+      url === 'https://poe.ninja/poe2/api/economy/leagues'
+        ? jsonResponse(200, INDEX)
+        : jsonResponse(200, INDEX.length),
+    );
+    expect(await runRefresh(deps(fetch), env({ game: 'poe2' }))).toBe(2);
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[1]!.init!.body!)).toEqual({
+      payload: INDEX.map((league) => ({ ...league, realm: 'poe2' })),
+    });
+  });
+
+  it.each([
+    ['an empty list', []],
+    ['a league without id', [{ name: 'x' }]],
+  ])('writes nothing for %s', async (_name, body) => {
+    const { fetch, calls } = makeFetch(() => jsonResponse(200, body));
+    await expect(runRefresh(deps(fetch), env({ game: 'poe2' }))).rejects.toThrow(/poe\.ninja/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('stops on a game it does not know', () => {
+    const source = {
+      SUPABASE_SERVICE_ROLE_KEY: 'k',
+      COLLECTOR_CONTACT_EMAIL: 'e@x.io',
+      SUPABASE_PROJECT_REF: 'abc',
+    };
+    expect(resolveEnv(source).game).toBe('poe1');
+    expect(() => resolveEnv({ ...source, COLLECTOR_GAME: 'poe3' })).toThrow(/COLLECTOR_GAME/);
   });
 });
 

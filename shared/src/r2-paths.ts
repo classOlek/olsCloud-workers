@@ -6,6 +6,17 @@
  * rather than re-encoding the layout with local regexes.
  */
 
+export type GameId = 'poe1' | 'poe2';
+
+/**
+ * What stands before every data key of a game. PoE1 came first and has none; PoE2 needs one because
+ * both games have a league called "Standard". `config/` and `status/` name the game themselves and
+ * never take this prefix.
+ */
+export function gamePrefix(game: GameId): string {
+  return game === 'poe1' ? '' : `${game}/`;
+}
+
 export const INDEX_PATH = 'index.json';
 
 export const STATE_PREFIX = 'state/';
