@@ -1,48 +1,70 @@
 /**
- * Read-only probe: what do poe.ninja's own API rules say about PoE2 builds and characters? Reads
- * robots.txt, the API docs page and the public PoE2 index, with the collector's own client. It
- * requests no builds and no characters. Stops at the first refusal and changes nothing.
+ * Read-only probe: does poe.ninja give one PoE2 ladder character to the collector's own, identified
+ * client? Four requests at most, two seconds apart. Stops at the first refusal, tries no other way
+ * in, and changes nothing. Prints the shape of an answer, never the name of an account or character.
  *
  *   script = scripts/diagnostics/probe-poe2-ninja.ts
+ *   args   = [league]
  */
 import { buildUserAgent } from '../../src/config.js';
 import { createFetchHttpClient } from '../../src/http/fetch-client.js';
+import { Poe2LadderSource } from '../../src/sources/poe2-website.js';
 
-const PAGES = ['/robots.txt', '/docs/api', '/poe2/api/data/index-state'];
-const RULES = /third.part|internal|protected|permission|not intended|undocumented|build|character/i;
-
-const text = (html: string): string[] =>
-  html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<\/(p|h\d|li|div|tr|section|pre)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter((line) => line !== '');
-
+const league = process.argv.slice(2).join(' ') || 'Conquerors of Wraeclast';
 const http = createFetchHttpClient();
-for (const path of PAGES) {
-  const res = await http({
-    url: `https://poe.ninja${path}`,
-    headers: { 'user-agent': buildUserAgent() },
-  });
-  console.log(`\n=== ${path}: HTTP ${res.status}, ${res.headers['content-type'] ?? ''}`);
-  if (res.status !== 200) {
-    console.log('Refused: stopping here.');
-    break;
-  }
-  if (path === '/docs/api') {
-    const lines = text(res.body);
-    console.log(`${lines.length} lines; the first 25, then those about access:`);
-    for (const line of lines.slice(0, 25)) console.log(`| ${line.slice(0, 400)}`);
-    for (const line of lines
-      .slice(25)
-      .filter((l) => RULES.test(l))
-      .slice(0, 60)) {
-      console.log(`> ${line.slice(0, 400)}`);
-    }
-  } else {
-    console.log(res.body.slice(0, 1500));
-  }
+const userAgent = buildUserAgent();
+
+/** The body of a 200, or `undefined` after a refusal. */
+async function get(label: string, path: string): Promise<string | undefined> {
   await new Promise((resolve) => setTimeout(resolve, 2000));
+  const res = await http({ url: `https://poe.ninja${path}`, headers: { 'user-agent': userAgent } });
+  const type = res.headers['content-type'] ?? '';
+  console.log(`\n=== ${label}: HTTP ${res.status}, ${type}, ${res.body.length} chars`);
+  const mitigated = res.headers['cf-mitigated'];
+  if (mitigated) console.log(`cf-mitigated: ${mitigated}`);
+  if (res.status === 200) return res.body;
+  if (!type.includes('html')) console.log(res.body.slice(0, 300));
+  console.log('Refused: stopping here.');
+  return undefined;
 }
+
+interface IndexState {
+  snapshotVersions?: { url?: string; name?: string; version?: string; snapshotName?: string }[];
+}
+
+async function main(): Promise<void> {
+  const indexText = await get('index', '/poe2/api/data/index-state');
+  if (indexText === undefined) return;
+  const versions = (JSON.parse(indexText) as IndexState).snapshotVersions ?? [];
+  console.log(JSON.stringify(versions).slice(0, 1200));
+  const snapshot = versions.find((v) => v.name === league) ?? versions[0];
+  if (!snapshot?.version || !snapshot.snapshotName) return console.log('No snapshot listed.');
+  const base = `/poe2/api/builds/${encodeURIComponent(snapshot.version)}`;
+  const overview = encodeURIComponent(snapshot.snapshotName);
+
+  if ((await get('builds list', `${base}/search?overview=${overview}`)) === undefined) return;
+
+  const ladder = await new Poe2LadderSource(http, { userAgent }).fetchPage({
+    league,
+    offset: 0,
+    limit: 1,
+  });
+  if (ladder.result.kind !== 'ok') return console.log(`ladder: ${ladder.result.kind}`);
+  const [first] = ladder.result.entries;
+  if (!first) return console.log('The ladder is empty.');
+  const query = new URLSearchParams({
+    account: first.account.replace('#', '-'),
+    name: first.character,
+    overview: snapshot.snapshotName,
+    timeMachine: '',
+  });
+  const character = await get('one character', `${base}/character?${query.toString()}`);
+  if (character === undefined) return;
+  const parsed = JSON.parse(character) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(parsed)) {
+    const size = Array.isArray(value) ? `${value.length} x` : typeof value;
+    console.log(`${key}: ${size}`);
+  }
+}
+
+await main();
