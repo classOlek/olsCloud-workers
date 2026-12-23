@@ -1,14 +1,9 @@
 name: POE2 BUILD roster
 
-# build-roster.yml for PoE2: the top 1,000 of GGG's official ladder merged into
-# poe2/state/<league>/roster.json.
-#
-# NOT IN USE. GGG's PoE2 ladder needs a registered OAuth client, and there is
-# none: without the POE_OAUTH_* secrets a run fails at once. Nothing dispatches
-# this workflow and the admin panel does not list it. With the secrets set, run
-# it by hand once, then add its trigger to olsCloud-cron and its line to
-# web/src/shared/admin/registry.ts in olsCloud-dashboard. It starts no snapshot:
-# there is no source for PoE2 characters.
+# build-roster.yml for PoE2: the public ladder of pathofexile2.com, 1,000 deep, merged into
+# poe2/state/<league>/roster.json. olsCloud-cron dispatches it every 10 minutes from :02. The ladder
+# is short, so capturing often is what makes the roster grow. It starts no snapshot: there is no
+# source for PoE2 characters (docs/plans/poe2-collection.md in olsCloud-dashboard).
 on:
   workflow_dispatch:
     inputs:
@@ -31,9 +26,6 @@ env:
   R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
   R2_BUCKET: ${{ secrets.R2_BUCKET }}
-  # A confidential GGG client with the scope service:leagues:ladder.
-  POE_OAUTH_CLIENT_ID: ${{ secrets.POE_OAUTH_CLIENT_ID }}
-  POE_OAUTH_CLIENT_SECRET: ${{ secrets.POE_OAUTH_CLIENT_SECRET }}
   COLLECTOR_INPUT_LEAGUE: ${{ inputs.league }}
   COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
 

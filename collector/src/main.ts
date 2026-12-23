@@ -59,7 +59,7 @@ import { gamePrefix, type GameId } from '@classolek/shared';
 import { createFetchHttpClient } from './http/fetch-client.js';
 import { discoverPublicIp } from './http/public-ip.js';
 import { LegacyCharacterSource, LegacyLadderSource } from './sources/legacy.js';
-import { OfficialPoe2LadderSource, fetchServiceToken, oauthUserAgent } from './sources/official.js';
+import { Poe2LadderSource } from './sources/poe2-website.js';
 import type { HttpClient, LadderSource } from './sources/types.js';
 import { Coordinator } from './run/coordinator.js';
 import { RosterBuilder } from './run/build-roster.js';
@@ -170,24 +170,24 @@ function makeFinalizerFactory(
     );
 }
 
-async function ladderSourceFor(game: GameId, http: HttpClient): Promise<LadderSource> {
-  if (game === 'poe1') return new LegacyLadderSource(http, { userAgent: buildUserAgent() });
-  const client = {
-    id: requireEnv('POE_OAUTH_CLIENT_ID'),
-    secret: requireEnv('POE_OAUTH_CLIENT_SECRET'),
-  };
-  const userAgent = oauthUserAgent(client.id, requireEnv('COLLECTOR_CONTACT_EMAIL'));
-  const token = await fetchServiceToken(http, client, userAgent);
-  return new OfficialPoe2LadderSource(http, { userAgent, token });
+function ladderSourceFor(game: GameId, http: HttpClient): LadderSource {
+  const config = { userAgent: buildUserAgent() };
+  return game === 'poe1'
+    ? new LegacyLadderSource(http, config)
+    : new Poe2LadderSource(http, config);
 }
 
-async function buildRoster(config: CollectorConfig, run: Run): Promise<number> {
+async function buildRoster(
+  config: CollectorConfig,
+  run: Run,
+  resolved: ResolvedConfig,
+): Promise<number> {
   const { game, store } = run;
   const http = createFetchHttpClient();
   const limiter = new RateLimiter(systemClock, DEFAULT_LIMITER_CONFIG);
   const builder = new RosterBuilder(config, {
     clock: systemClock,
-    ladderSource: await ladderSourceFor(game, http),
+    ladderSource: ladderSourceFor(game, http),
     objectStore: store,
     limiter,
     publicIp: await discoverPublicIp(),
@@ -197,6 +197,8 @@ async function buildRoster(config: CollectorConfig, run: Run): Promise<number> {
   const summary = await builder.runOnce();
   emitSummary(renderBuildSummary(summary, limiter.toMemory()));
   await writeRosterStatus(statusContext(run), config.league, summary);
+  // PoE1's `coordinate` reports the settings in use. PoE2 has no snapshot run that could.
+  if (game === 'poe2') await writeActiveConfig(statusContext(run), resolved);
   return buildExitCode(summary);
 }
 

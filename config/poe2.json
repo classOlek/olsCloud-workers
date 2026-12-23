@@ -1,7 +1,7 @@
 {
   "league": "Conquerors of Wraeclast",
   "depth": 1000,
-  "ladderPageSize": 500,
+  "ladderPageSize": 1000,
   "maxRunMillis": 600000,
   "maxWaitMillis": 300000,
   "maxAttempts": 3,
