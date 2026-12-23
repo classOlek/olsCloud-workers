@@ -1,8 +1,8 @@
 name: POE2 BUILD roster
 
 # build-roster.yml for PoE2: the public ladder of pathofexile2.com, 1,000 deep, merged into
-# poe2/state/<league>/roster.json. olsCloud-cron dispatches it every 10 minutes from :03. The ladder
-# is short, so capturing often is what makes the roster grow. It starts no snapshot: there is no
+# poe2/state/<league>/roster.json. It works but is switched off:
+# nothing dispatches it. The ladder is short, so once on it should run every 10 minutes. It starts no snapshot: there is no
 # source for PoE2 characters (docs/plans/poe2-collection.md in olsCloud-dashboard).
 on:
   workflow_dispatch:
