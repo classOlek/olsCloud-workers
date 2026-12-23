@@ -52,7 +52,7 @@ describe('writeSnapshotStatus', () => {
   it('moves `at` only when a run resolved characters', async () => {
     const { at } = setup();
     await writeSnapshotStatus(at(0), manifest(10));
-    await writeSnapshotStatus(at(10), manifest(10));
+    await writeSnapshotStatus({ ...at(10), runId: '43' }, manifest(10));
     expect(await read(at(0), 'snapshots')).toMatchObject({
       at: iso(0),
       checkedAt: iso(10),

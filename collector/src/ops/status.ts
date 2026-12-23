@@ -37,6 +37,7 @@ export interface StatusContext {
 
 interface SnapshotStatus {
   at: string;
+  runId: string;
   snapshotId: string;
   resolved: number;
   added: number;
@@ -92,6 +93,7 @@ export function writeSnapshotStatus(
     if (!progressed && before === undefined) return undefined;
     return {
       at: progressed ? now : before!.at,
+      runId: progressed ? ctx.runId : before!.runId,
       checkedAt: now,
       league: manifest.league,
       snapshotId: manifest.snapshotId,
