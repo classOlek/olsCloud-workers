@@ -52,6 +52,11 @@ consumer (the web reader) by hand — a change here is a schema change: bump
 5. **Stay inside free tiers.** No paid features, no always-on servers.
 6. **The product token sent to GGG must stay neutral** — identifiability is
    carried by the contact address, not by leaking a project name.
+7. **Detail leaves R2 only as a verified copy.** Retention moves completed
+   snapshots' detail Parquet to releases of the private `olsCloud-archive` repo
+   and records it in `archive.json` (`collector/src/archive/`). A file is deleted
+   from R2 only after its copy was verified and recorded. Never turn
+   `archiveEnabled` off to make room: retention then deletes detail for good.
 
 ## Conventions
 

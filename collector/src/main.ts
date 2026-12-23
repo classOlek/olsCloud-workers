@@ -27,9 +27,10 @@
  *                continues.
  *   finalize   — merge the worker result files into the state file, publish the
  *                collected-so-far data as an incomplete snapshot (or the final
- *                immutable snapshot once every character resolves), then run
- *                retention.
- *   retention  — usage accounting, orphaned-raw sweep, trim oldest detail.
+ *                immutable snapshot once every character resolves).
+ *   retention  — runs after finalize in its own job: usage accounting,
+ *                orphaned-raw sweep, and moving detail to the archive repo (or
+ *                deleting the oldest, while config.archiveEnabled is false).
  *   economy    — the ECONOMY POE.NINJA workflow (hourly): cache every
  *                documented poe.ninja poe1 economy category into one file per
  *                league at economy/<league>.json. Talks to poe.ninja only —
@@ -59,6 +60,7 @@ import { Worker } from './run/worker.js';
 import { Finalizer } from './run/finalize.js';
 import { CachedTreeSource } from './transform/tree-source.js';
 import { HttpTreeOrigin } from './transform/tree-origin.js';
+import { GitHubArchiveStore } from './archive/github-archive-store.js';
 import { runRetention } from './retention/retention.js';
 import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
@@ -78,6 +80,7 @@ import {
   renderRetentionSummary,
   renderSnapshotIdleSummary,
   renderWorkerSummary,
+  retentionExitCode,
 } from './run-summary.js';
 
 function requireEnv(name: string): string {
@@ -262,17 +265,32 @@ async function finalize(config: CollectorConfig, store: ObjectStore): Promise<nu
 
   const summary = await finalizer.runOnce();
   emitSummary(renderFinalizeSummary(summary));
-  await retention(config, store);
   return finalizeExitCode(summary);
 }
 
 async function retention(config: CollectorConfig, store: ObjectStore): Promise<number> {
   const summary = await runRetention(
     { budgetBytes: config.retentionBudgetBytes, keepRecentDetail: config.keepRecentDetail },
-    { clock: systemClock, objectStore: store, checkpointStore: new CheckpointStore(store) },
+    {
+      clock: systemClock,
+      objectStore: store,
+      checkpointStore: new CheckpointStore(store),
+      ...(config.archiveEnabled
+        ? {
+            archive: {
+              store: new GitHubArchiveStore({
+                repo: config.archiveRepo,
+                token: requireEnv('ARCHIVE_WRITE_TOKEN'),
+              }),
+              maxRawPerRun: config.archiveMaxPerRun,
+              log: (message: string) => console.log(`[archive] ${message}`),
+            },
+          }
+        : {}),
+    },
   );
   emitSummary(renderRetentionSummary(summary));
-  return 0;
+  return retentionExitCode(summary);
 }
 
 async function economy(_config: CollectorConfig, store: ObjectStore): Promise<number> {

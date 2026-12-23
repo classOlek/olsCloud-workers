@@ -1,3 +1,4 @@
+export * from './archive.js';
 export * from './contracts.js';
 export * from './detail-schema.js';
 export * from './economy.js';

@@ -29,6 +29,9 @@ const base = {
   treeUrl: 'https://example.test/tree-{version}.json',
   retentionBudgetBytes: 9_000_000_000,
   keepRecentDetail: 6,
+  archiveEnabled: false,
+  archiveRepo: 'owner/archive',
+  archiveMaxPerRun: 10,
 };
 
 describe('parseConfig', () => {
@@ -47,6 +50,15 @@ describe('parseConfig', () => {
     expect(cfg.league).toBe('Settlers of Kalguur');
     expect(cfg.depth).toBe(1000);
     expect(cfg.treeUrl).toBe('https://override.test/t.json');
+  });
+
+  it('overrides and validates the archive settings', () => {
+    expect(parseConfig(base, { COLLECTOR_ARCHIVE_ENABLED: 'true' }).archiveEnabled).toBe(true);
+    expect(parseConfig(base, { COLLECTOR_ARCHIVE_ENABLED: '' }).archiveEnabled).toBe(false);
+    expect(() => parseConfig(base, { COLLECTOR_ARCHIVE_ENABLED: 'yes' })).toThrow(
+      /COLLECTOR_ARCHIVE_ENABLED/,
+    );
+    expect(() => parseConfig(base, { COLLECTOR_ARCHIVE_REPO: 'no-owner' })).toThrow(/archiveRepo/);
   });
 
   it('rejects a non-numeric depth override', () => {

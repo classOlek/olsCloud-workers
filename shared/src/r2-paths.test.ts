@@ -15,6 +15,7 @@ import {
   rawShardPrefix,
   rosterPath,
   snapshotAggPath,
+  snapshotArchivePath,
   snapshotDetailPath,
   snapshotMetaPath,
   snapshotStatePath,
@@ -25,6 +26,13 @@ import {
 } from './r2-paths.js';
 
 describe('r2 paths', () => {
+  it('keeps archive.json beside meta.json, in its own category', () => {
+    const key = snapshotArchivePath('Settlers of Kalguur', 's1');
+    expect(key).toBe('snapshots/Settlers%20of%20Kalguur/s1/archive.json');
+    expect(classifyKey(key)).toBe('archive');
+    expect(parseDetailKey(key)).toBeUndefined();
+  });
+
   it('escapes league names with spaces', () => {
     expect(checkpointPath('Settlers of Kalguur')).toBe(
       'state/Settlers%20of%20Kalguur/current.json',

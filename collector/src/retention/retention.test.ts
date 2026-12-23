@@ -6,6 +6,7 @@ import {
   chunkPath,
   rawShardPrefix,
   snapshotAggPath,
+  snapshotArchivePath,
   snapshotDetailPath,
   snapshotMetaPath,
   snapshotStatePath,
@@ -17,6 +18,7 @@ import { MemoryObjectStore, getJson, putJson } from '../checkpoint/object-store.
 import { CheckpointStore } from '../checkpoint/store.js';
 import { FakeClock } from '../rate-limit/clock.js';
 import { runRetention, type RetentionDeps } from './retention.js';
+import { MemoryArchiveStore } from '../archive/memory-archive-store.js';
 import { fixtureManifest } from '../../test/helpers.js';
 
 function bytes(n: number): Uint8Array {
@@ -155,6 +157,84 @@ describe('runRetention detail trimming', () => {
     expect(summary.detailSnapshotsTrimmed).toEqual(['Aleague/a1']);
     expect(store.keys().some((k) => k.startsWith('snapshots/Aleague/a2/detail/'))).toBe(true);
     expect(store.keys().some((k) => k.startsWith('snapshots/Zleague/b1/detail/'))).toBe(true);
+  });
+});
+
+describe('runRetention with an archive', () => {
+  const RAW_BYTES = 50_000;
+
+  async function seedWithRaw(store: MemoryObjectStore, id: string, day: string): Promise<void> {
+    await seedSnapshot(store, 'L', id, `2026-07-${day}T00:00:00.000Z`, 100_000);
+    await seedIndexEntry(store, 'L', id, `2026-07-${day}T00:00:00.000Z`);
+    await store.put(snapshotDetailPath('L', id, 'raw'), bytes(RAW_BYTES));
+  }
+
+  it('moves raw of the oldest completed snapshots, protected ones too, up to the cap', async () => {
+    const store = new MemoryObjectStore();
+    await seedWithRaw(store, 's1', '01');
+    await seedWithRaw(store, 's2', '02');
+    await seedWithRaw(store, 's3', '03');
+    const deps = {
+      ...makeDeps(store),
+      archive: { store: new MemoryArchiveStore(), maxRawPerRun: 2 },
+    };
+
+    const first = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
+    expect(first.rawArchived).toEqual(['L/s1', 'L/s2']);
+    expect(first.bytesFreed).toBe(2 * RAW_BYTES);
+    expect(store.keys()).toContain(snapshotDetailPath('L', 's1', 'items'));
+
+    const second = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
+    expect(second.rawArchived).toEqual(['L/s3']);
+    const third = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
+    expect(third.rawArchived).toEqual([]);
+  });
+
+  it('over budget, moves the oldest detail instead of deleting it', async () => {
+    const store = new MemoryObjectStore();
+    await seedWithRaw(store, 's1', '01');
+    await seedWithRaw(store, 's2', '02');
+    const summary = await runRetention(
+      { budgetBytes: 250_000, keepRecentDetail: 1 },
+      { ...makeDeps(store), archive: { store: new MemoryArchiveStore(), maxRawPerRun: 10 } },
+    );
+    expect(summary.detailArchived).toEqual(['L/s1']);
+    expect(summary.detailSnapshotsTrimmed).toEqual([]);
+    expect(summary.totalBytes).toBeLessThan(250_000);
+    expect(store.keys().some((k) => k.startsWith('snapshots/L/s1/detail/'))).toBe(false);
+    expect(store.keys()).toContain(snapshotArchivePath('L', 's1'));
+    expect(store.keys()).toContain(snapshotDetailPath('L', 's2', 'items'));
+    const index = (await getJson<IndexFile>(store, INDEX_PATH))!;
+    expect(index.leagues[0]!.snapshots.every((s) => s.hasDetail)).toBe(true);
+  });
+
+  it('deletes nothing when the archive is down, even over budget', async () => {
+    const store = new MemoryObjectStore();
+    for (const day of ['01', '02', '03', '04', '05']) await seedWithRaw(store, `s${day}`, day);
+    const before = store.keys();
+    const down = new MemoryArchiveStore();
+    down.openRelease = () => Promise.reject(new Error('GitHub is down'));
+    const summary = await runRetention(
+      { budgetBytes: 1, keepRecentDetail: 0 },
+      { ...makeDeps(store), archive: { store: down, maxRawPerRun: 10 } },
+    );
+    expect(summary.archiveErrors).toHaveLength(3); // gives up, does not hammer
+    expect(summary.bytesFreed).toBe(0);
+    expect(store.keys()).toEqual(before);
+  });
+
+  it('never touches a snapshot that is still being collected', async () => {
+    const store = new MemoryObjectStore();
+    await seedWithRaw(store, 'live', '01');
+    const key = snapshotMetaPath('L', 'live');
+    const meta = (await getJson<SnapshotMeta>(store, key))!;
+    await putJson(store, key, { ...meta, complete: false });
+    const summary = await runRetention(
+      { budgetBytes: 1, keepRecentDetail: 0 },
+      { ...makeDeps(store), archive: { store: new MemoryArchiveStore(), maxRawPerRun: 10 } },
+    );
+    expect(summary).toMatchObject({ rawArchived: [], detailArchived: [], archiveErrors: [] });
+    expect(store.keys()).toContain(snapshotDetailPath('L', 'live', 'raw'));
   });
 });
 

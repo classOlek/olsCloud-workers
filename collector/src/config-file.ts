@@ -41,6 +41,15 @@ export interface CollectorConfig extends RunConfig {
   retentionBudgetBytes: number;
   /** Newest N snapshots per league whose detail Parquet retention never trims. */
   keepRecentDetail: number;
+  /**
+   * Move completed snapshots' detail to GitHub releases instead of deleting it
+   * (archive/archiver.ts). Off = retention deletes, as before the archive.
+   */
+  archiveEnabled: boolean;
+  /** owner/name of the repository whose releases hold the archive. */
+  archiveRepo: string;
+  /** Most snapshots whose raw table is moved in one run (works off a backlog). */
+  archiveMaxPerRun: number;
 }
 
 const REQUIRED_NUMBERS: (keyof CollectorConfig)[] = [
@@ -55,6 +64,7 @@ const REQUIRED_NUMBERS: (keyof CollectorConfig)[] = [
   'maxTransformAttempts',
   'retentionBudgetBytes',
   'keepRecentDetail',
+  'archiveMaxPerRun',
 ];
 
 /** Numeric keys where ZERO is meaningful (0 = feature disabled), unlike
@@ -62,7 +72,7 @@ const REQUIRED_NUMBERS: (keyof CollectorConfig)[] = [
 const ZERO_OK_NUMBERS: (keyof CollectorConfig)[] = ['earlyStopQuorum', 'collectCooldownMinutes'];
 
 /** String keys overridable from the environment alongside REQUIRED_NUMBERS. */
-const OVERRIDABLE_STRINGS: (keyof CollectorConfig)[] = ['league', 'treeUrl'];
+const OVERRIDABLE_STRINGS: (keyof CollectorConfig)[] = ['league', 'treeUrl', 'archiveRepo'];
 
 export type ConfigEnv = Record<string, string | undefined>;
 
@@ -128,6 +138,14 @@ export function parseConfig(
     record[key] = n;
   }
 
+  const enabledOverride = env[envKeyFor('archiveEnabled')]?.trim();
+  if (enabledOverride) {
+    if (enabledOverride !== 'true' && enabledOverride !== 'false') {
+      throw new Error(`invalid ${envKeyFor('archiveEnabled')}: ${enabledOverride}`);
+    }
+    record['archiveEnabled'] = enabledOverride === 'true';
+  }
+
   const cfg = record as unknown as CollectorConfig;
   cfg.leagues = parseLeagues(leaguesRaw);
   const leaguesOverride = env['COLLECTOR_LEAGUES']?.trim();
@@ -146,6 +164,12 @@ export function parseConfig(
   }
   if (typeof cfg.treeUrl !== 'string' || cfg.treeUrl.trim() === '') {
     throw new Error('config.treeUrl is required');
+  }
+  if (typeof cfg.archiveEnabled !== 'boolean') {
+    throw new Error('config.archiveEnabled must be true or false');
+  }
+  if (typeof cfg.archiveRepo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(cfg.archiveRepo)) {
+    throw new Error('config.archiveRepo must be owner/name');
   }
   for (const key of REQUIRED_NUMBERS) {
     const value = cfg[key];

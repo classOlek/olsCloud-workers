@@ -128,12 +128,18 @@ export function snapshotDetailPath(league: string, snapshotId: string, table: st
   return `${snapshotPrefix(league, snapshotId)}detail/${table}.parquet`;
 }
 
+/** Where the snapshot's archived detail tables are (public; see archive.ts). */
+export function snapshotArchivePath(league: string, snapshotId: string): string {
+  return `${snapshotPrefix(league, snapshotId)}archive.json`;
+}
+
 /** Coarse category of an R2 key — the single source of truth for key layout. */
 export type KeyCategory =
   | 'raw'
   | 'detail'
   | 'agg'
   | 'meta'
+  | 'archive'
   | 'tree'
   | 'checkpoint'
   | 'roster'
@@ -211,5 +217,6 @@ export function classifyKey(key: string): KeyCategory {
   if (parseDetailKey(key)) return 'detail';
   if (/^snapshots\/[^/]+\/[^/]+\/agg\//.test(key)) return 'agg';
   if (/^snapshots\/[^/]+\/[^/]+\/meta\.json$/.test(key)) return 'meta';
+  if (/^snapshots\/[^/]+\/[^/]+\/archive\.json$/.test(key)) return 'archive';
   return 'other';
 }

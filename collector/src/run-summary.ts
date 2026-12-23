@@ -430,6 +430,11 @@ export function renderEconomySummary(summary: EconomySummary): RenderedSummary {
 
 const MB = 1024 * 1024;
 
+/** Fail (→ alert) when a snapshot could not be archived; nothing was lost. */
+export function retentionExitCode(summary: RetentionSummary): number {
+  return summary.archiveErrors.length > 0 ? 1 : 0;
+}
+
 export function renderRetentionSummary(summary: RetentionSummary): RenderedSummary {
   const mb = (n: number): string => (n / MB).toFixed(2);
   // Derive the usage table from the record so a new bucket can't be silently dropped.
@@ -439,12 +444,22 @@ export function renderRetentionSummary(summary: RetentionSummary): RenderedSumma
     '## Retention & R2 usage',
     '',
     table(
-      ['total (MB)', 'budget (MB)', 'freed (MB)', 'detail trimmed', 'raw swept'],
+      [
+        'total (MB)',
+        'budget (MB)',
+        'freed (MB)',
+        'raw archived',
+        'detail archived',
+        'detail deleted',
+        'raw swept',
+      ],
       [
         [
           mb(summary.totalBytes),
           mb(summary.budgetBytes),
           mb(summary.bytesFreed),
+          summary.rawArchived.length,
+          summary.detailArchived.length,
           summary.detailSnapshotsTrimmed.length,
           summary.rawSnapshotsSwept.length,
         ],
@@ -453,6 +468,9 @@ export function renderRetentionSummary(summary: RetentionSummary): RenderedSumma
     '',
     '### Usage by prefix (MB)',
     table(usageHeaders, [usageRow]),
+    ...(summary.archiveErrors.length > 0
+      ? ['', '### Not archived (still in R2)', ...summary.archiveErrors.map((e) => `- ${e}`)]
+      : []),
   ].join('\n');
 
   return {

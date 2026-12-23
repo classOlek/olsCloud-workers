@@ -27,7 +27,8 @@ name: UPDATE collect snapshot
 #                file, recomputes the manifest tally, then publishes: an
 #                INCOMPLETE snapshot (complete:false, immediately visible) while
 #                characters remain pending, the final immutable snapshot once
-#                the queue drains naturally. Then retention.
+#                the queue drains naturally.
+#   archive    — retention: move detail to the archive repo's releases.
 #
 # A single concurrency group (shared with new-snapshot.yml) serializes whole
 # fires, so coordinate/finalize never overlap a previous fire's jobs, closes
@@ -89,6 +90,9 @@ env:
   COLLECTOR_MAX_TRANSFORM_ATTEMPTS: ${{ vars.COLLECTOR_MAX_TRANSFORM_ATTEMPTS }}
   COLLECTOR_RETENTION_BUDGET_BYTES: ${{ vars.COLLECTOR_RETENTION_BUDGET_BYTES }}
   COLLECTOR_KEEP_RECENT_DETAIL: ${{ vars.COLLECTOR_KEEP_RECENT_DETAIL }}
+  COLLECTOR_ARCHIVE_ENABLED: ${{ vars.COLLECTOR_ARCHIVE_ENABLED }}
+  COLLECTOR_ARCHIVE_REPO: ${{ vars.COLLECTOR_ARCHIVE_REPO }}
+  COLLECTOR_ARCHIVE_MAX_PER_RUN: ${{ vars.COLLECTOR_ARCHIVE_MAX_PER_RUN }}
 
 jobs:
   coordinate:
@@ -181,16 +185,45 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Merge the per-worker result files into the state file, publish
-      # (incremental while incomplete, final immutable publish once drained),
-      # then retention. Idempotent and safe to re-run.
+      # (incremental while incomplete, final immutable publish once drained).
+      # Idempotent and safe to re-run.
       - name: Finalize & publish
         id: finalize
         run: pnpm --filter @pou/collector run finalize
 
+  # Retention in its own job, so trouble with the archive can never fail a
+  # publish. The only job that gets the archive token.
+  archive:
+    needs: [coordinate, finalize]
+    if: always() && needs.coordinate.result == 'success' && needs.finalize.result != 'cancelled' && needs.finalize.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Idempotent and safe to re-run: a file leaves R2 only after its copy was
+      # verified and recorded.
+      - name: Archive & retention
+        env:
+          ARCHIVE_WRITE_TOKEN: ${{ secrets.ARCHIVE_WRITE_TOKEN }}
+        run: pnpm --filter @pou/collector run retention
+
   # Failure alerting (Phase 4 #11): open or update a single pinned issue when
   # any stage of a fire failed/aborted, deduped by a stable title + label.
   alert:
-    needs: [coordinate, work, finalize]
+    needs: [coordinate, work, finalize, archive]
     if: always() && contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -210,7 +243,7 @@ jobs:
           - Commit: ${{ github.sha }}
           - When: $(date -u +%FT%TZ)
 
-          Check the run's job summaries (coordinate / workers / finalize) for the phase, stop reason, and observed rate-limit headers."
+          Check the run's job summaries (coordinate / workers / finalize / archive) for the phase, stop reason, and observed rate-limit headers."
           EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"

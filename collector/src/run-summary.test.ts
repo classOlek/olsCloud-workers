@@ -272,6 +272,7 @@ describe('renderRetentionSummary', () => {
         detail: 5 * 1024 * 1024,
         agg: 1024,
         meta: 512,
+        archive: 0,
         tree: 64,
         checkpoint: 256,
         roster: 900,
@@ -287,11 +288,15 @@ describe('renderRetentionSummary', () => {
       totalBytes: 5 * 1024 * 1024 + 3284,
       budgetBytes: 9_000_000_000,
       detailSnapshotsTrimmed: ['Standard/old'],
+      rawArchived: ['Standard/r1'],
+      detailArchived: [],
+      archiveErrors: ['Standard/e1: GitHub is down'],
       rawSnapshotsSwept: ['Standard/orphan'],
       bytesFreed: 1024,
     });
     expect(rendered.outputs.bytes_freed).toBe('1024');
     expect(rendered.markdown).toContain('Usage by prefix');
+    expect(rendered.markdown).toContain('- Standard/e1: GitHub is down');
     // The usage table is derived from the record, so new buckets appear.
     expect(rendered.markdown).toContain('roster');
   });
