@@ -8,6 +8,7 @@ import type { BuildSummary } from './run/build-roster.js';
 import type { CreateSummary } from './run/create-snapshot.js';
 import type { FinalizeSummary } from './run/finalize.js';
 import type { WorkerSummary } from './run/worker.js';
+import type { RetentionSummary } from './retention/retention.js';
 import {
   HAS_WORK_OUTPUT_KEY,
   HAS_WORK_TRUE,
@@ -25,6 +26,7 @@ import {
   renderRetentionSummary,
   renderSnapshotIdleSummary,
   renderWorkerSummary,
+  retentionExitCode,
   RUN_CONFIG_OUTPUT_KEY,
   SNAPSHOT_IDLE_OUTPUT_KEY,
 } from './run-summary.js';
@@ -298,9 +300,7 @@ describe('renderRetentionSummary', () => {
       },
       totalBytes: 5 * 1024 * 1024 + 3284,
       budgetBytes: 9_000_000_000,
-      detailSnapshotsTrimmed: ['Standard/old'],
-      rawArchived: ['Standard/r1'],
-      detailArchived: [],
+      snapshotsArchived: ['Standard/r1'],
       archiveErrors: ['Standard/e1: GitHub is down'],
       rawSnapshotsSwept: ['Standard/orphan'],
       bytesFreed: 1024,
@@ -310,6 +310,17 @@ describe('renderRetentionSummary', () => {
     expect(rendered.markdown).toContain('- Standard/e1: GitHub is down');
     // The usage table is derived from the record, so new buckets appear.
     expect(rendered.markdown).toContain('roster');
+  });
+});
+
+describe('retentionExitCode', () => {
+  const ok = { archiveErrors: [], totalBytes: 9, budgetBytes: 10 } as unknown as RetentionSummary;
+  it.each([
+    ['fine', {}, 0],
+    ['not archived', { archiveErrors: ['L/s: down'] }, 1],
+    ['over budget', { totalBytes: 11 }, 1],
+  ])('%s', (_name, change, code) => {
+    expect(retentionExitCode({ ...ok, ...change })).toBe(code);
   });
 });
 

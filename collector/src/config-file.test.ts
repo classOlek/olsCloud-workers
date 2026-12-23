@@ -28,7 +28,6 @@ const base = {
   maxTransformAttempts: 3,
   treeUrl: 'https://example.test/tree-{version}.json',
   retentionBudgetBytes: 9_000_000_000,
-  keepRecentDetail: 6,
   archiveEnabled: false,
   archiveRepo: 'owner/archive',
   archiveMaxPerRun: 10,

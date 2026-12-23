@@ -13,7 +13,6 @@
   "maxTransformAttempts": 3,
   "treeUrl": "https://raw.githubusercontent.com/grindinggear/skilltree-export/{version}.0/data.json",
   "retentionBudgetBytes": 9000000000,
-  "keepRecentDetail": 6,
   "archiveEnabled": true,
   "archiveRepo": "classOlek/olsCloud-archive",
   "archiveMaxPerRun": 10

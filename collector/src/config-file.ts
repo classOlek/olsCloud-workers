@@ -38,18 +38,16 @@ export interface CollectorConfig extends RunConfig {
   treeUrl: string;
   /** Failed transform attempts before the drained snapshot aborts (anti-wedge). */
   maxTransformAttempts: number;
-  /** R2 byte budget before retention trims oldest detail Parquet. */
+  /** R2 usage above this many bytes raises an alert. */
   retentionBudgetBytes: number;
-  /** Newest N snapshots per league whose detail Parquet retention never trims. */
-  keepRecentDetail: number;
   /**
-   * Move completed snapshots' detail to GitHub releases instead of deleting it
-   * (archive/archiver.ts). Off = retention deletes, as before the archive.
+   * Move completed snapshots' detail to GitHub releases (archive/archiver.ts).
+   * Off = it stays in R2 and the bucket grows.
    */
   archiveEnabled: boolean;
   /** owner/name of the repository whose releases hold the archive. */
   archiveRepo: string;
-  /** Most snapshots whose raw table is moved in one run (works off a backlog). */
+  /** Most snapshots moved in one run (works off a backlog). */
   archiveMaxPerRun: number;
 }
 
@@ -64,7 +62,6 @@ const REQUIRED_NUMBERS: (keyof CollectorConfig)[] = [
   'paceFileTtlHours',
   'maxTransformAttempts',
   'retentionBudgetBytes',
-  'keepRecentDetail',
   'archiveMaxPerRun',
 ];
 

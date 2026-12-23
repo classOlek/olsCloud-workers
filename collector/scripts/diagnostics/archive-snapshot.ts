@@ -1,7 +1,7 @@
 /**
- * Archive ONE snapshot's raw table by hand, or check an archived one. Without
+ * Archive ONE snapshot's detail by hand, or check an archived one. Without
  * --apply it only reports: is the token there and does it reach the repo, which
- * completed snapshots still have raw in R2, and what archive.json files say
+ * snapshots still have detail in R2, and what archive.json files say
  * compared with the releases.
  *
  *   script = scripts/diagnostics/archive-snapshot.ts
@@ -10,7 +10,7 @@
  * Env (injected by the ClaudeDiagnostics workflow): R2_*, ARCHIVE_WRITE_TOKEN.
  */
 import type { ArchiveFile, IndexFile } from '@classolek/shared';
-import { INDEX_PATH, snapshotArchivePath, snapshotDetailPath } from '@classolek/shared';
+import { INDEX_PATH, parseDetailKey, snapshotArchivePath } from '@classolek/shared';
 import { archiveTables } from '../../src/archive/archiver.js';
 import { GitHubArchiveStore } from '../../src/archive/github-archive-store.js';
 import { getJson } from '../../src/checkpoint/object-store.js';
@@ -45,36 +45,51 @@ async function main(): Promise<void> {
     console.log(`GET ${config.archiveRepo}: ${res.status}`);
   }
 
+  const detailInR2 = async (): Promise<Map<string, string[]>> => {
+    const tables = new Map<string, string[]>();
+    for (const { key } of await objectStore.listDetailed('snapshots/')) {
+      const ref = parseDetailKey(key);
+      if (!ref) continue;
+      const id = `${ref.league}/${ref.snapshotId}`;
+      const table = key.slice(key.lastIndexOf('/') + 1).replace(/\.parquet$/, '');
+      tables.set(id, [...(tables.get(id) ?? []), table]);
+    }
+    return tables;
+  };
+
   if (apply) {
     const [league, snapshotId] = (target ?? '').split('/');
     if (!league || !snapshotId) throw new Error('--apply needs <league>/<snapshotId>');
-    const result = await archiveTables(league, snapshotId, ['raw'], {
-      clock: systemClock,
-      objectStore,
-      archiveStore: new GitHubArchiveStore({
-        repo: config.archiveRepo,
-        token: env('ARCHIVE_WRITE_TOKEN'),
-      }),
-      log: console.log,
-    });
+    const result = await archiveTables(
+      league,
+      snapshotId,
+      (await detailInR2()).get(target!) ?? [],
+      {
+        clock: systemClock,
+        objectStore,
+        archiveStore: new GitHubArchiveStore({
+          repo: config.archiveRepo,
+          token: env('ARCHIVE_WRITE_TOKEN'),
+        }),
+        log: console.log,
+      },
+    );
     console.log(`moved ${result.bytesFreed} bytes`);
   }
 
-  const inR2 = new Map(
-    (await objectStore.listDetailed('snapshots/')).map((o) => [o.key, o.size] as const),
-  );
+  const inR2 = await detailInR2();
   const index = await getJson<IndexFile>(objectStore, INDEX_PATH);
   for (const { league, snapshots } of index?.leagues ?? []) {
     for (const { snapshotId, complete } of snapshots) {
-      const raw = inR2.get(snapshotDetailPath(league, snapshotId, 'raw'));
-      const archivePath = snapshotArchivePath(league, snapshotId);
-      const archive = inR2.has(archivePath)
-        ? await getJson<ArchiveFile>(objectStore, archivePath)
-        : undefined;
-      if (raw === undefined && !archive) continue;
+      const tables = inR2.get(`${league}/${snapshotId}`);
+      const archive = await getJson<ArchiveFile>(
+        objectStore,
+        snapshotArchivePath(league, snapshotId),
+      );
+      if (!tables && !archive) continue;
       console.log(
-        `${league}/${snapshotId}  complete=${complete}  raw in R2: ${raw ?? '-'}` +
-          (archive ? `  archived: ${JSON.stringify(archive.tables)}` : ''),
+        `${league}/${snapshotId}  complete=${complete}  in R2: ${tables?.join(',') ?? '-'}` +
+          (archive ? `  archived: ${Object.keys(archive.tables).join(',')}` : ''),
       );
     }
   }

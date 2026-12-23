@@ -9,19 +9,13 @@
  *    definition), so this owns whatever a crashed publish or abort could leak
  *    (including the multi-hundred-MB state file a crash in transform's
  *    publish→delete window strands once its phase is already `published`);
- *  - moves the raw table of every completed snapshot to the archive, a few
- *    snapshots per run (archive/archiver.ts). It is by far the largest table and
- *    only read on demand;
- *  - takes the OLDEST detail Parquet out of R2 first — ordered by snapshot age
- *    across ALL leagues (by meta.completedAt), a whole snapshot at a time — until
- *    usage is under budget, NEVER touching aggregates/meta/index, and always
- *    keeping the newest keepRecentDetail snapshots per league. With an archive it
- *    is MOVED there and stays readable (hasDetail stays true); a snapshot that
- *    cannot be archived stays in R2, even over budget;
- *  - without an archive that detail is DELETED, and its index.json entry marked
- *    `hasDetail: false` so the web app offers aggregates-only instead of
- *    404-ing the explorer (index is the mutable entry point; meta.json stays
- *    immutable).
+ *  - moves the detail Parquet of every completed snapshot to the archive, oldest
+ *    first, a few snapshots per run (archive/archiver.ts). It stays readable
+ *    there, so its index.json entry keeps `hasDetail: true`. Only the snapshot
+ *    being collected keeps its detail in R2. Aggregates, meta and index never move.
+ *
+ * Detail is never deleted without a verified copy. When archiving fails or is
+ * switched off, it stays in R2, even over budget.
  */
 import type { KeyCategory, SnapshotMeta, SnapshotRef } from '@classolek/shared';
 import {
@@ -43,36 +37,29 @@ import type { CheckpointStore } from '../checkpoint/store.js';
 import { archiveTables } from '../archive/archiver.js';
 import type { ArchiveStore } from '../archive/archive-store.js';
 import { getJson, type ObjectInfo, type ObjectStore } from '../checkpoint/object-store.js';
-import { markDetailTrimmed, readIndex, writeIndex } from '../index-file.js';
 
 /** Stop trying after this many failures: the archive is down, not one snapshot. */
 const MAX_ARCHIVE_ERRORS = 3;
 
 export interface RetentionConfig {
-  /** Trim detail Parquet once total usage exceeds this many bytes. */
+  /** Usage above this many bytes fails the run, which raises the alert. */
   budgetBytes: number;
-  /** Never trim detail for the newest N snapshots per league, whatever the budget. */
-  keepRecentDetail: number;
 }
 
 export interface RetentionDeps {
   clock: Clock;
   objectStore: ObjectStore;
   checkpointStore: CheckpointStore;
-  /** Set = detail is moved to the archive; absent = it is deleted. */
-  archive?: { store: ArchiveStore; maxRawPerRun: number; log?: (message: string) => void };
+  /** Absent = detail stays in R2. */
+  archive?: { store: ArchiveStore; maxPerRun: number; log?: (message: string) => void };
 }
 
 export interface RetentionSummary {
   usageByPrefix: Record<KeyCategory, number>;
   totalBytes: number;
   budgetBytes: number;
-  /** "<league>/<snapshotId>" of every snapshot whose detail was trimmed. */
-  detailSnapshotsTrimmed: string[];
-  /** Snapshots whose raw table moved to the archive this run. */
-  rawArchived: string[];
-  /** Snapshots whose remaining detail moved to the archive to get under budget. */
-  detailArchived: string[];
+  /** "<league>/<snapshotId>" of every snapshot whose detail moved to the archive. */
+  snapshotsArchived: string[];
   /** One message per snapshot that could not be archived. It is still in R2. */
   archiveErrors: string[];
   /**
@@ -90,10 +77,9 @@ interface DetailSnapshot {
   /** "<league>/<snapshotId>" — stable id for reporting. */
   ref: string;
   keys: string[];
-  bytes: number;
   /** meta.complete — only a frozen snapshot may leave R2 for the archive. */
   complete: boolean;
-  /** meta.completedAt epoch ms; -Infinity when meta is missing (treated oldest). */
+  /** meta.completedAt epoch ms; -Infinity when there is none (treated oldest). */
   ageMs: number;
 }
 
@@ -165,80 +151,37 @@ export async function runRetention(
     }
   }
 
-  const details = await loadDetailSnapshots(store, all);
-  const free = (snap: DetailSnapshot, bytes: number): void => {
-    totalBytes -= bytes;
-    usageByPrefix.detail -= bytes;
-    bytesFreed += bytes;
-    snap.bytes -= bytes;
-  };
-
-  // 2. Move raw tables to the archive, oldest snapshot first.
-  const rawArchived: string[] = [];
-  const detailArchived: string[] = [];
+  // 2. Move the detail of completed snapshots to the archive, oldest first.
+  const snapshotsArchived: string[] = [];
   const archiveErrors: string[] = [];
-  const oldestFirst = [...details].sort((a, b) => a.ageMs - b.ageMs);
-  const archive = async (snap: DetailSnapshot, tables: string[]): Promise<boolean> => {
-    if (!deps.archive) return false;
-    try {
-      const { bytesFreed: bytes } = await archiveTables(snap.league, snap.snapshotId, tables, {
-        clock: deps.clock,
-        objectStore: store,
-        archiveStore: deps.archive.store,
-        ...(deps.archive.log ? { log: deps.archive.log } : {}),
-      });
-      free(snap, bytes);
-      return true;
-    } catch (err) {
-      archiveErrors.push(`${snap.ref}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  };
   if (deps.archive) {
-    const backlog = oldestFirst.filter((s) => s.complete && tablesOf(s).includes('raw'));
-    for (const snap of backlog.slice(0, deps.archive.maxRawPerRun)) {
+    const backlog = (await loadDetailSnapshots(store, all))
+      .filter((snap) => snap.complete)
+      .sort((a, b) => a.ageMs - b.ageMs);
+    for (const snap of backlog.slice(0, deps.archive.maxPerRun)) {
       if (archiveErrors.length >= MAX_ARCHIVE_ERRORS) break;
-      if (await archive(snap, ['raw'])) rawArchived.push(snap.ref);
+      try {
+        const moved = await archiveTables(snap.league, snap.snapshotId, tablesOf(snap), {
+          clock: deps.clock,
+          objectStore: store,
+          archiveStore: deps.archive.store,
+          ...(deps.archive.log ? { log: deps.archive.log } : {}),
+        });
+        totalBytes -= moved.bytesFreed;
+        usageByPrefix.detail -= moved.bytesFreed;
+        bytesFreed += moved.bytesFreed;
+        snapshotsArchived.push(snap.ref);
+      } catch (err) {
+        archiveErrors.push(`${snap.ref}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-  }
-
-  // 3. Take the oldest detail across all leagues out of R2 until under budget.
-  const protectedRefs = protectRecentPerLeague(details, config.keepRecentDetail);
-  const detailSnapshotsTrimmed: string[] = [];
-  const trimmed: DetailSnapshot[] = [];
-  for (const snap of oldestFirst) {
-    if (totalBytes <= config.budgetBytes) break;
-    if (protectedRefs.has(snap.ref)) continue;
-    if (deps.archive) {
-      // Never fall back to deleting: over budget is cheaper than data loss.
-      if (archiveErrors.length >= MAX_ARCHIVE_ERRORS) break;
-      if (!snap.complete || snap.bytes === 0) continue;
-      if (await archive(snap, tablesOf(snap))) detailArchived.push(snap.ref);
-      continue;
-    }
-    for (const key of snap.keys) await store.delete(key);
-    free(snap, snap.bytes);
-    detailSnapshotsTrimmed.push(snap.ref);
-    trimmed.push(snap);
-  }
-
-  // 4. Reflect DELETED detail in the index (aggregates-only, never a 404).
-  if (trimmed.length > 0) {
-    const index = await readIndex(store);
-    let changed = false;
-    for (const snap of trimmed) {
-      if (markDetailTrimmed(index, snap.league, snap.snapshotId)) changed = true;
-    }
-    if (changed) await writeIndex(store, index, deps.clock);
   }
 
   return {
     usageByPrefix,
     totalBytes,
     budgetBytes: config.budgetBytes,
-    detailSnapshotsTrimmed,
-    rawArchived,
-    detailArchived,
+    snapshotsArchived,
     archiveErrors,
     rawSnapshotsSwept,
     bytesFreed,
@@ -288,41 +231,21 @@ async function loadDetailSnapshots(
         snapshotId: ref.snapshotId,
         ref: id,
         keys: [],
-        bytes: 0,
         complete: false,
         ageMs: 0,
       } satisfies DetailSnapshot);
     snap.keys.push(info.key);
-    snap.bytes += info.size;
     groups.set(id, snap);
   }
-  // Age each snapshot by its published meta (robust across id formats). An
-  // incomplete snapshot has no completedAt yet — its last publish time stands
-  // in, which also keeps the in-flight snapshot newest (never trim-first).
+  // Age each snapshot by its published meta (robust across id formats).
   for (const snap of groups.values()) {
     const meta = await getJson<SnapshotMeta>(
       store,
       snapshotMetaPath(snap.league, snap.snapshotId),
     ).catch(() => undefined);
     snap.complete = meta?.complete === true;
-    const ms = meta ? Date.parse(meta.completedAt ?? meta.updatedAt) : Number.NaN;
+    const ms = meta?.completedAt ? Date.parse(meta.completedAt) : Number.NaN;
     snap.ageMs = Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
   }
   return [...groups.values()];
-}
-
-/** Newest keepN snapshots per league (by age) are never trimmed. */
-function protectRecentPerLeague(details: DetailSnapshot[], keepN: number): Set<string> {
-  const byLeague = new Map<string, DetailSnapshot[]>();
-  for (const snap of details) {
-    const list = byLeague.get(snap.league) ?? [];
-    list.push(snap);
-    byLeague.set(snap.league, list);
-  }
-  const protectedRefs = new Set<string>();
-  for (const list of byLeague.values()) {
-    list.sort((a, b) => b.ageMs - a.ageMs); // newest first
-    for (const snap of list.slice(0, keepN)) protectedRefs.add(snap.ref);
-  }
-  return protectedRefs;
 }

@@ -65,8 +65,9 @@ consumer (the web reader) by hand — a change here is a schema change: bump
 7. **Detail leaves R2 only as a verified copy.** Retention moves completed
    snapshots' detail Parquet to releases of the private `olsCloud-archive` repo
    and records it in `archive.json` (`collector/src/archive/`). A file is deleted
-   from R2 only after its copy was verified and recorded. Never turn
-   `archiveEnabled` off to make room: retention then deletes detail for good.
+   from R2 only after its copy was verified and recorded. Never
+   delete detail to make room. R2 keeps only the detail of the snapshot being
+   collected, and going over `retentionBudgetBytes` raises an alert.
 
 ## Conventions
 

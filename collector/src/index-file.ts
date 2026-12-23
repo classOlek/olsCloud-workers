@@ -78,16 +78,6 @@ export function removeSnapshot(index: IndexFile, league: string, snapshotId: str
   return entry.snapshots.length < before;
 }
 
-/** Mark a snapshot's detail as trimmed (retention). Returns whether it was found. */
-export function markDetailTrimmed(index: IndexFile, league: string, snapshotId: string): boolean {
-  const entry = index.leagues
-    .find((l) => l.league === league)
-    ?.snapshots.find((s) => s.snapshotId === snapshotId);
-  if (!entry || entry.hasDetail === false) return false;
-  entry.hasDetail = false;
-  return true;
-}
-
 export async function writeIndex(
   store: ObjectStore,
   index: IndexFile,

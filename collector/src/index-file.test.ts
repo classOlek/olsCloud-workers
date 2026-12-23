@@ -3,13 +3,7 @@ import type { IndexFile } from '@classolek/shared';
 import { INDEX_PATH, SCHEMA_VERSION } from '@classolek/shared';
 import { MemoryObjectStore, getJson, putJson } from './checkpoint/object-store.js';
 import { FakeClock } from './rate-limit/clock.js';
-import {
-  markDetailTrimmed,
-  readIndex,
-  removeSnapshot,
-  upsertSnapshot,
-  writeIndex,
-} from './index-file.js';
+import { readIndex, removeSnapshot, upsertSnapshot, writeIndex } from './index-file.js';
 
 function snap(id: string, capturedAt: string, complete = true) {
   return {
@@ -96,14 +90,5 @@ describe('index-file', () => {
     // Removing M's only snapshot drops the league entirely.
     expect(removeSnapshot(index, 'M', 'only')).toBe(true);
     expect(index.leagues.some((l) => l.league === 'M')).toBe(false);
-  });
-
-  it('marks detail trimmed only once', () => {
-    const index: IndexFile = { schemaVersion: SCHEMA_VERSION, updatedAt: '', leagues: [] };
-    upsertSnapshot(index, 'L', snap('a', '2026-07-01T00:00:00.000Z'));
-    expect(markDetailTrimmed(index, 'L', 'a')).toBe(true);
-    expect(index.leagues[0]!.snapshots[0]!.hasDetail).toBe(false);
-    expect(markDetailTrimmed(index, 'L', 'a')).toBe(false); // already trimmed
-    expect(markDetailTrimmed(index, 'L', 'missing')).toBe(false);
   });
 });

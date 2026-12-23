@@ -46,7 +46,7 @@ const GAME_KEYS = [
 ] as const;
 
 /** Settings that apply to the bucket, and so to every game in it. */
-const SHARED_KEYS = ['retentionBudgetBytes', 'keepRecentDetail'] as const;
+const SHARED_KEYS = ['retentionBudgetBytes'] as const;
 
 export const panelConfigKey = (scope: GameId | 'shared'): string => `config/${scope}.json`;
 

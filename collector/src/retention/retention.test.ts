@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IndexFile, SnapshotManifest, SnapshotMeta } from '@classolek/shared';
+import type { ArchiveFile, IndexFile, SnapshotManifest, SnapshotMeta } from '@classolek/shared';
 import {
   INDEX_PATH,
   SCHEMA_VERSION,
@@ -18,6 +18,7 @@ import { MemoryObjectStore, getJson, putJson } from '../checkpoint/object-store.
 import { CheckpointStore } from '../checkpoint/store.js';
 import { FakeClock } from '../rate-limit/clock.js';
 import { runRetention, type RetentionDeps } from './retention.js';
+import { archiveTables } from '../archive/archiver.js';
 import { MemoryArchiveStore } from '../archive/memory-archive-store.js';
 import { fixtureManifest } from '../../test/helpers.js';
 
@@ -109,132 +110,87 @@ function inflightManifest(league: string, id: string): SnapshotManifest {
   });
 }
 
-describe('runRetention detail trimming', () => {
-  it('trims the OLDEST detail first across leagues and marks index hasDetail=false', async () => {
-    const store = new MemoryObjectStore();
-    // Ages: Aleague/a1 (oldest) < Zleague/b1 < Aleague/a2 (newest). Name must NOT dominate.
-    // Detail dominates usage (100 KB/table × 2 = 200 KB/snapshot) so meta/index
-    // sizes don't perturb the budget arithmetic.
-    await seedSnapshot(store, 'Aleague', 'a1', '2026-07-01T00:00:00.000Z', 100_000);
-    await seedSnapshot(store, 'Zleague', 'b1', '2026-07-05T00:00:00.000Z', 100_000);
-    await seedSnapshot(store, 'Aleague', 'a2', '2026-07-09T00:00:00.000Z', 100_000);
-    await seedIndexEntry(store, 'Aleague', 'a1', '2026-07-01T00:00:00.000Z');
-    await seedIndexEntry(store, 'Zleague', 'b1', '2026-07-05T00:00:00.000Z');
-    await seedIndexEntry(store, 'Aleague', 'a2', '2026-07-09T00:00:00.000Z');
+describe('runRetention archiving', () => {
+  const SNAPSHOT_BYTES = 2_000;
+  const detailKeys = (store: MemoryObjectStore, id: string): string[] =>
+    store.keys().filter((k) => k.startsWith(`snapshots/L/${id}/detail/`));
 
-    // Total detail ≈ 600 KB; budget 350 KB → trim the two oldest, keep the newest.
-    const summary = await runRetention(
-      { budgetBytes: 350_000, keepRecentDetail: 0 },
-      makeDeps(store),
-    );
-
-    // Oldest-across-leagues order, not alphabetical: a1 then b1; a2 (newest) kept.
-    expect(summary.detailSnapshotsTrimmed).toEqual(['Aleague/a1', 'Zleague/b1']);
-    expect(store.keys().some((k) => k.startsWith('snapshots/Aleague/a2/detail/'))).toBe(true);
-    // Aggregates + meta never trimmed.
-    expect(store.keys().filter((k) => k.includes('/agg/')).length).toBe(3);
-    expect(store.keys().filter((k) => k.endsWith('/meta.json')).length).toBe(3);
-
-    // Index reflects trimmed detail; kept snapshot still advertises detail.
-    const index = (await getJson<IndexFile>(store, INDEX_PATH))!;
-    const flag = (l: string, id: string): boolean =>
-      index.leagues.find((x) => x.league === l)!.snapshots.find((s) => s.snapshotId === id)!
-        .hasDetail;
-    expect(flag('Aleague', 'a1')).toBe(false);
-    expect(flag('Zleague', 'b1')).toBe(false);
-    expect(flag('Aleague', 'a2')).toBe(true);
-  });
-
-  it('respects per-league keepRecentDetail even when over budget', async () => {
-    const store = new MemoryObjectStore();
-    await seedSnapshot(store, 'Aleague', 'a1', '2026-07-01T00:00:00.000Z', 1000);
-    await seedSnapshot(store, 'Aleague', 'a2', '2026-07-09T00:00:00.000Z', 1000);
-    await seedSnapshot(store, 'Zleague', 'b1', '2026-07-05T00:00:00.000Z', 1000);
-
-    const summary = await runRetention({ budgetBytes: 1, keepRecentDetail: 1 }, makeDeps(store));
-
-    // A keeps its newest (a2); B keeps its only (b1) though older than a2. Only a1 trims.
-    expect(summary.detailSnapshotsTrimmed).toEqual(['Aleague/a1']);
-    expect(store.keys().some((k) => k.startsWith('snapshots/Aleague/a2/detail/'))).toBe(true);
-    expect(store.keys().some((k) => k.startsWith('snapshots/Zleague/b1/detail/'))).toBe(true);
-  });
-});
-
-describe('runRetention with an archive', () => {
-  const RAW_BYTES = 50_000;
-
-  async function seedWithRaw(store: MemoryObjectStore, id: string, day: string): Promise<void> {
-    await seedSnapshot(store, 'L', id, `2026-07-${day}T00:00:00.000Z`, 100_000);
+  async function seed(store: MemoryObjectStore, id: string, day: string): Promise<void> {
+    await seedSnapshot(store, 'L', id, `2026-07-${day}T00:00:00.000Z`, SNAPSHOT_BYTES / 2);
     await seedIndexEntry(store, 'L', id, `2026-07-${day}T00:00:00.000Z`);
-    await store.put(snapshotDetailPath('L', id, 'raw'), bytes(RAW_BYTES));
   }
 
-  it('moves raw of the oldest completed snapshots, protected ones too, up to the cap', async () => {
+  it('moves all detail of completed snapshots, the newest too, oldest first up to the cap', async () => {
     const store = new MemoryObjectStore();
-    await seedWithRaw(store, 's1', '01');
-    await seedWithRaw(store, 's2', '02');
-    await seedWithRaw(store, 's3', '03');
+    await seed(store, 's3', '03');
+    await seed(store, 's1', '01');
+    await seed(store, 's2', '02');
+    const indexBefore = await getJson<IndexFile>(store, INDEX_PATH);
+    const archiveStore = new MemoryArchiveStore();
+    const deps = { ...makeDeps(store), archive: { store: archiveStore, maxPerRun: 2 } };
+
+    const first = await runRetention({ budgetBytes: 9e9 }, deps);
+    expect(first.snapshotsArchived).toEqual(['L/s1', 'L/s2']);
+    expect(first.bytesFreed).toBe(2 * SNAPSHOT_BYTES);
+    expect(first.usageByPrefix.detail).toBe(SNAPSHOT_BYTES);
+    expect(detailKeys(store, 's3')).toHaveLength(2);
+
+    const second = await runRetention({ budgetBytes: 9e9 }, deps);
+    expect(second.snapshotsArchived).toEqual(['L/s3']);
+    expect(detailKeys(store, 's3')).toEqual([]);
+    expect(store.keys()).toContain(snapshotArchivePath('L', 's3'));
+    // Aggregates, meta and the index stay, and the detail is still advertised.
+    expect(store.keys().filter((k) => k.includes('/agg/'))).toHaveLength(3);
+    expect(store.keys().filter((k) => k.endsWith('/meta.json'))).toHaveLength(3);
+    expect(await getJson<IndexFile>(store, INDEX_PATH)).toEqual(indexBefore);
+
+    expect((await runRetention({ budgetBytes: 9e9 }, deps)).snapshotsArchived).toEqual([]);
+  });
+
+  it('adds the other tables to a snapshot whose raw table moved earlier', async () => {
+    const store = new MemoryObjectStore();
+    await seed(store, 's1', '01');
+    await store.put(snapshotDetailPath('L', 's1', 'raw'), bytes(50));
     const deps = {
       ...makeDeps(store),
-      archive: { store: new MemoryArchiveStore(), maxRawPerRun: 2 },
+      archive: { store: new MemoryArchiveStore(), maxPerRun: 10 },
     };
-
-    const first = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
-    expect(first.rawArchived).toEqual(['L/s1', 'L/s2']);
-    expect(first.bytesFreed).toBe(2 * RAW_BYTES);
-    expect(store.keys()).toContain(snapshotDetailPath('L', 's1', 'items'));
-
-    const second = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
-    expect(second.rawArchived).toEqual(['L/s3']);
-    const third = await runRetention({ budgetBytes: 9e9, keepRecentDetail: 6 }, deps);
-    expect(third.rawArchived).toEqual([]);
-  });
-
-  it('over budget, moves the oldest detail instead of deleting it', async () => {
-    const store = new MemoryObjectStore();
-    await seedWithRaw(store, 's1', '01');
-    await seedWithRaw(store, 's2', '02');
-    const summary = await runRetention(
-      { budgetBytes: 250_000, keepRecentDetail: 1 },
-      { ...makeDeps(store), archive: { store: new MemoryArchiveStore(), maxRawPerRun: 10 } },
-    );
-    expect(summary.detailArchived).toEqual(['L/s1']);
-    expect(summary.detailSnapshotsTrimmed).toEqual([]);
-    expect(summary.totalBytes).toBeLessThan(250_000);
-    expect(store.keys().some((k) => k.startsWith('snapshots/L/s1/detail/'))).toBe(false);
-    expect(store.keys()).toContain(snapshotArchivePath('L', 's1'));
-    expect(store.keys()).toContain(snapshotDetailPath('L', 's2', 'items'));
-    const index = (await getJson<IndexFile>(store, INDEX_PATH))!;
-    expect(index.leagues[0]!.snapshots.every((s) => s.hasDetail)).toBe(true);
-  });
-
-  it('deletes nothing when the archive is down, even over budget', async () => {
-    const store = new MemoryObjectStore();
-    for (const day of ['01', '02', '03', '04', '05']) await seedWithRaw(store, `s${day}`, day);
-    const before = store.keys();
-    const down = new MemoryArchiveStore();
-    down.openRelease = () => Promise.reject(new Error('GitHub is down'));
-    const summary = await runRetention(
-      { budgetBytes: 1, keepRecentDetail: 0 },
-      { ...makeDeps(store), archive: { store: down, maxRawPerRun: 10 } },
-    );
-    expect(summary.archiveErrors).toHaveLength(3); // gives up, does not hammer
-    expect(summary.bytesFreed).toBe(0);
-    expect(store.keys()).toEqual(before);
+    await archiveTables('L', 's1', ['raw'], { ...deps, archiveStore: deps.archive.store });
+    await runRetention({ budgetBytes: 9e9 }, deps);
+    const file = (await getJson<ArchiveFile>(store, snapshotArchivePath('L', 's1')))!;
+    expect(Object.keys(file.tables).sort()).toEqual(['characters', 'items', 'raw']);
+    expect(detailKeys(store, 's1')).toEqual([]);
   });
 
   it('never touches a snapshot that is still being collected', async () => {
     const store = new MemoryObjectStore();
-    await seedWithRaw(store, 'live', '01');
+    await seed(store, 'live', '01');
     const key = snapshotMetaPath('L', 'live');
     const meta = (await getJson<SnapshotMeta>(store, key))!;
     await putJson(store, key, { ...meta, complete: false });
     const summary = await runRetention(
-      { budgetBytes: 1, keepRecentDetail: 0 },
-      { ...makeDeps(store), archive: { store: new MemoryArchiveStore(), maxRawPerRun: 10 } },
+      { budgetBytes: 1 },
+      { ...makeDeps(store), archive: { store: new MemoryArchiveStore(), maxPerRun: 10 } },
     );
-    expect(summary).toMatchObject({ rawArchived: [], detailArchived: [], archiveErrors: [] });
-    expect(store.keys()).toContain(snapshotDetailPath('L', 'live', 'raw'));
+    expect(summary).toMatchObject({ snapshotsArchived: [], archiveErrors: [] });
+    expect(detailKeys(store, 'live')).toHaveLength(2);
+  });
+
+  it('deletes nothing when the archive is down or off, even over budget', async () => {
+    const store = new MemoryObjectStore();
+    for (const day of ['01', '02', '03', '04', '05']) await seed(store, `s${day}`, day);
+    const before = store.keys();
+    const down = new MemoryArchiveStore();
+    down.openRelease = () => Promise.reject(new Error('GitHub is down'));
+    const failed = await runRetention(
+      { budgetBytes: 1 },
+      { ...makeDeps(store), archive: { store: down, maxPerRun: 10 } },
+    );
+    expect(failed.archiveErrors).toHaveLength(3); // gives up, does not hammer
+    expect(failed.bytesFreed).toBe(0);
+    const off = await runRetention({ budgetBytes: 1 }, makeDeps(store));
+    expect(off.bytesFreed).toBe(0);
+    expect(store.keys()).toEqual(before);
   });
 });
 
@@ -247,10 +203,7 @@ describe('runRetention raw sweep', () => {
     await store.put(legacyRawShard('Live', 'orphan', 0), bytes(700));
     await store.put(legacyRawShard('Live', 'orphan', 1), bytes(300));
 
-    const summary = await runRetention(
-      { budgetBytes: 1_000_000, keepRecentDetail: 5 },
-      makeDeps(store),
-    );
+    const summary = await runRetention({ budgetBytes: 1_000_000 }, makeDeps(store));
 
     expect(summary.rawSnapshotsSwept).toEqual(['Live/orphan']);
     expect(summary.bytesFreed).toBe(1000);
@@ -265,10 +218,7 @@ describe('runRetention raw sweep', () => {
     await store.put(chunkPath('Live', 'current', 0), bytes(400));
     await store.put(chunkPath('Live', 'stale', 0), bytes(250));
 
-    const summary = await runRetention(
-      { budgetBytes: 1_000_000, keepRecentDetail: 5 },
-      makeDeps(store),
-    );
+    const summary = await runRetention({ budgetBytes: 1_000_000 }, makeDeps(store));
 
     expect(summary.rawSnapshotsSwept).toEqual(['Live/stale']);
     expect(summary.bytesFreed).toBe(250);
@@ -291,10 +241,7 @@ describe('runRetention v4 state/result sweep', () => {
     await store.put(workerResultPath('Live', 'orphan', 0), bytes(200));
     await store.put(workerResultPath('Live', 'orphan', 1), bytes(300));
 
-    const summary = await runRetention(
-      { budgetBytes: 1_000_000, keepRecentDetail: 5 },
-      makeDeps(store),
-    );
+    const summary = await runRetention({ budgetBytes: 1_000_000 }, makeDeps(store));
 
     // Orphan is reported once per swept group (state-file group + result prefix).
     expect(summary.rawSnapshotsSwept.filter((r) => r === 'Live/orphan')).toEqual([
@@ -328,10 +275,7 @@ describe('runRetention v4 state/result sweep', () => {
     await store.put(snapshotStatePath('Live', 'done'), bytes(700));
     await store.put(workerResultPath('Live', 'done', 0), bytes(50));
 
-    const summary = await runRetention(
-      { budgetBytes: 1_000_000, keepRecentDetail: 5 },
-      makeDeps(store),
-    );
+    const summary = await runRetention({ budgetBytes: 1_000_000 }, makeDeps(store));
 
     expect(summary.rawSnapshotsSwept).toContain('Live/done');
     expect(summary.bytesFreed).toBe(750);
@@ -341,7 +285,7 @@ describe('runRetention v4 state/result sweep', () => {
 });
 
 describe('runRetention usage accounting', () => {
-  it('reports usage by category and trims nothing under budget', async () => {
+  it('reports usage by category', async () => {
     const store = new MemoryObjectStore();
     const cs = new CheckpointStore(store);
     await seedSnapshot(store, 'Std', 's-1', '2026-07-01T00:00:00.000Z', 500);
@@ -350,12 +294,8 @@ describe('runRetention usage accounting', () => {
     await store.put(treeCachePath('3.25'), bytes(64));
     await store.put(INDEX_PATH, bytes(15));
 
-    const summary = await runRetention(
-      { budgetBytes: 1_000_000, keepRecentDetail: 2 },
-      makeDeps(store),
-    );
+    const summary = await runRetention({ budgetBytes: 1_000_000 }, makeDeps(store));
 
-    expect(summary.detailSnapshotsTrimmed).toEqual([]);
     expect(summary.rawSnapshotsSwept).toEqual([]); // s-live raw is in-flight
     expect(summary.usageByPrefix.detail).toBe(1000);
     expect(summary.usageByPrefix.agg).toBe(20);

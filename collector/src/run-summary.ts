@@ -436,9 +436,12 @@ export function renderEconomySummary(summary: EconomySummary): RenderedSummary {
 
 const MB = 1024 * 1024;
 
-/** Fail (→ alert) when a snapshot could not be archived; nothing was lost. */
+/**
+ * Fail (→ alert) when a snapshot could not be archived or R2 is over budget.
+ * Nothing was lost: nothing is ever deleted to make room.
+ */
 export function retentionExitCode(summary: RetentionSummary): number {
-  return summary.archiveErrors.length > 0 ? 1 : 0;
+  return summary.archiveErrors.length > 0 || summary.totalBytes > summary.budgetBytes ? 1 : 0;
 }
 
 export function renderRetentionSummary(summary: RetentionSummary): RenderedSummary {
@@ -450,23 +453,13 @@ export function renderRetentionSummary(summary: RetentionSummary): RenderedSumma
     '## Retention & R2 usage',
     '',
     table(
-      [
-        'total (MB)',
-        'budget (MB)',
-        'freed (MB)',
-        'raw archived',
-        'detail archived',
-        'detail deleted',
-        'raw swept',
-      ],
+      ['total (MB)', 'budget (MB)', 'freed (MB)', 'snapshots archived', 'raw swept'],
       [
         [
           mb(summary.totalBytes),
           mb(summary.budgetBytes),
           mb(summary.bytesFreed),
-          summary.rawArchived.length,
-          summary.detailArchived.length,
-          summary.detailSnapshotsTrimmed.length,
+          summary.snapshotsArchived.length,
           summary.rawSnapshotsSwept.length,
         ],
       ],

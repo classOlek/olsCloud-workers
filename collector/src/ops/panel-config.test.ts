@@ -19,7 +19,6 @@ const base: CollectorConfig = parseConfig(
     maxTransformAttempts: 3,
     treeUrl: 'https://example.test/tree-{version}.json',
     retentionBudgetBytes: 9_000_000_000,
-    keepRecentDetail: 6,
     archiveEnabled: false,
     archiveRepo: 'owner/archive',
     archiveMaxPerRun: 10,
@@ -46,7 +45,7 @@ describe('resolveRunConfig', () => {
         revision: 7,
         values: { league: 'Mirage', leagues: { Mirage: '3.28' }, depth: 900, earlyStopQuorum: 0 },
       },
-      'config/shared.json': { revision: 2, values: { keepRecentDetail: 4 } },
+      'config/shared.json': { revision: 2, values: { retentionBudgetBytes: 8e9 } },
     });
     const resolved = await resolveRunConfig(
       store,
@@ -58,7 +57,7 @@ describe('resolveRunConfig', () => {
       league: 'Mirage',
       leagues: { Standard: '3.29', Mirage: '3.28' },
       depth: 50,
-      keepRecentDetail: 4,
+      retentionBudgetBytes: 8e9,
       workerCount: 4,
     });
   });
@@ -67,6 +66,8 @@ describe('resolveRunConfig', () => {
     const store = await storeWith({
       'config/poe2.json': { revision: 1, values: { workerCount: 9 } },
       'config/poe1.json': { revision: 1, values: { treeUrl: 'https://elsewhere.test' } },
+      // Saved by the panel before the setting was removed.
+      'config/shared.json': { revision: 1, values: { keepRecentDetail: 6 } },
     });
     expect((await resolveRunConfig(store, {}, base)).config).toEqual(base);
   });

@@ -29,8 +29,8 @@
  *                collected-so-far data as an incomplete snapshot (or the final
  *                immutable snapshot once every character resolves).
  *   retention  — runs after finalize in its own job: usage accounting,
- *                orphaned-raw sweep, and moving detail to the archive repo (or
- *                deleting the oldest, while config.archiveEnabled is false).
+ *                orphaned-raw sweep, and moving the detail of completed
+ *                snapshots to the archive repo.
  *   leagues-status — the refresh-leagues workflow, after a successful refresh:
  *                record when it happened (status/<game>/leagues.json).
  *   economy    — the ECONOMY POE.NINJA workflow (hourly): cache every
@@ -298,7 +298,7 @@ async function finalize(config: CollectorConfig, store: ObjectStore): Promise<nu
 
 async function retention(config: CollectorConfig, store: ObjectStore): Promise<number> {
   const summary = await runRetention(
-    { budgetBytes: config.retentionBudgetBytes, keepRecentDetail: config.keepRecentDetail },
+    { budgetBytes: config.retentionBudgetBytes },
     {
       clock: systemClock,
       objectStore: store,
@@ -310,7 +310,7 @@ async function retention(config: CollectorConfig, store: ObjectStore): Promise<n
                 repo: config.archiveRepo,
                 token: requireEnv('ARCHIVE_WRITE_TOKEN'),
               }),
-              maxRawPerRun: config.archiveMaxPerRun,
+              maxPerRun: config.archiveMaxPerRun,
               log: (message: string) => console.log(`[archive] ${message}`),
             },
           }
