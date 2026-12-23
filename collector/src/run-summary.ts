@@ -29,6 +29,8 @@ import type { EconomySummary } from './economy/poe-ninja.js';
 export const HAS_WORK_OUTPUT_KEY = 'has_work';
 export const HAS_WORK_TRUE = 'true';
 export const WORKERS_OUTPUT_KEY = 'workers';
+/** The configuration the run's other jobs must use (ops/panel-config.ts). */
+export const RUN_CONFIG_OUTPUT_KEY = 'run_config';
 
 /**
  * Exit policy for the collect workflow's coordinate step: it only reads the
@@ -102,7 +104,10 @@ export function renderObservedLimits(memory: LimiterMemory): string {
   return table(['rule', 'limit (hits:period:penalty)', 'state'], rows);
 }
 
-export function renderCoordinateSummary(summary: CoordinatorSummary): RenderedSummary {
+export function renderCoordinateSummary(
+  summary: CoordinatorSummary,
+  runConfig: string,
+): RenderedSummary {
   const blocks = [
     '## Coordinate run',
     '',
@@ -132,6 +137,7 @@ export function renderCoordinateSummary(summary: CoordinatorSummary): RenderedSu
     outputs: {
       [HAS_WORK_OUTPUT_KEY]: summary.hasWork ? HAS_WORK_TRUE : 'false',
       [WORKERS_OUTPUT_KEY]: JSON.stringify(summary.workers),
+      [RUN_CONFIG_OUTPUT_KEY]: runConfig,
       phase: summary.phase,
       stop_reason: summary.stopReason,
       // Epoch ms a closed gate reopens (absent when no gate blocked). No job

@@ -25,6 +25,7 @@ import {
   renderRetentionSummary,
   renderSnapshotIdleSummary,
   renderWorkerSummary,
+  RUN_CONFIG_OUTPUT_KEY,
   SNAPSHOT_IDLE_OUTPUT_KEY,
 } from './run-summary.js';
 
@@ -132,32 +133,42 @@ describe('renderCoordinateSummary', () => {
     expect(HAS_WORK_OUTPUT_KEY).toBe('has_work');
     expect(HAS_WORK_TRUE).toBe('true');
     expect(WORKERS_OUTPUT_KEY).toBe('workers');
+    expect(RUN_CONFIG_OUTPUT_KEY).toBe('run_config');
+    // A newline would end the value early in $GITHUB_OUTPUT.
+    const handed = renderCoordinateSummary(coordinateSummary, '{"config":{}}');
+    expect(handed.outputs[RUN_CONFIG_OUTPUT_KEY]).toBe('{"config":{}}');
 
-    const rendered = renderCoordinateSummary(coordinateSummary);
+    const rendered = renderCoordinateSummary(coordinateSummary, '{}');
     expect(rendered.outputs[HAS_WORK_OUTPUT_KEY]).toBe(HAS_WORK_TRUE);
     expect(JSON.parse(rendered.outputs[WORKERS_OUTPUT_KEY]!)).toEqual([0, 1, 2, 3]);
     expect(rendered.json.kind).toBe('coordinate');
 
-    const idle = renderCoordinateSummary({
-      ...coordinateSummary,
-      hasWork: false,
-      workers: [],
-      stopReason: 'idle',
-      pendingCount: 0,
-    });
+    const idle = renderCoordinateSummary(
+      {
+        ...coordinateSummary,
+        hasWork: false,
+        workers: [],
+        stopReason: 'idle',
+        pendingCount: 0,
+      },
+      '{}',
+    );
     expect(idle.outputs[HAS_WORK_OUTPUT_KEY]).toBe('false');
     expect(JSON.parse(idle.outputs[WORKERS_OUTPUT_KEY]!)).toEqual([]);
   });
 
   it('surfaces a skipped wave: gate reason + when the next fire can be productive', () => {
     const blockedUntil = Date.parse('2026-07-19T21:32:53.000Z');
-    const rendered = renderCoordinateSummary({
-      ...coordinateSummary,
-      hasWork: false,
-      workers: [],
-      stopReason: 'penalty_active',
-      blockedUntil,
-    });
+    const rendered = renderCoordinateSummary(
+      {
+        ...coordinateSummary,
+        hasWork: false,
+        workers: [],
+        stopReason: 'penalty_active',
+        blockedUntil,
+      },
+      '{}',
+    );
     expect(rendered.outputs[HAS_WORK_OUTPUT_KEY]).toBe('false');
     expect(rendered.outputs['stop_reason']).toBe('penalty_active');
     // Diagnostic: when the closed gate reopens (no workflow job consumes it).
@@ -165,7 +176,7 @@ describe('renderCoordinateSummary', () => {
     expect(rendered.json.blockedUntil).toBe(blockedUntil);
     expect(rendered.markdown).toContain('2026-07-19T21:32:53.000Z');
 
-    const open = renderCoordinateSummary(coordinateSummary);
+    const open = renderCoordinateSummary(coordinateSummary, '{}');
     expect(open.outputs['blocked_until']).toBeUndefined();
   });
 
@@ -314,7 +325,7 @@ describe('emitSummary', () => {
   it('appends the markdown and key=value outputs to the GitHub files', async () => {
     const stepSummary = join(dir, 'summary.md');
     const output = join(dir, 'output.txt');
-    emitSummary(renderCoordinateSummary(coordinateSummary), {
+    emitSummary(renderCoordinateSummary(coordinateSummary, '{}'), {
       GITHUB_STEP_SUMMARY: stepSummary,
       GITHUB_OUTPUT: output,
     });

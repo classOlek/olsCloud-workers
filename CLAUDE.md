@@ -26,6 +26,16 @@ every 10 min, skipping collect ticks while roster/new-snapshot runs are active
 back-to-back: build-roster triggers new-snapshot when no snapshot is live —
 there is no wall-clock snapshot cadence.
 
+**Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
+`config/*.json` here → repository Actions variables → `config/poe1.json` + `config/shared.json` in
+R2, saved by the panel → dispatch inputs (`collector/src/ops/panel-config.ts`). `coordinate`
+resolves them once per run and hands them to `work`, `finalize` and `archive`; no other job of that run may
+resolve its own. The `config/` objects in R2 belong to the panel: read them, never write them.
+
+Each workflow records its last useful result in `status/<game>/*.json`
+(`collector/src/ops/status.ts`); the panel and the scheduler's stale alerts judge health by its age.
+A new or renamed setting also changes `web/src/shared/admin/registry.ts` in olsCloud-dashboard.
+
 `shared/` is the schema contract. It is a **copy** kept in sync with a separate
 consumer (the web reader) by hand — a change here is a schema change: bump
 `SCHEMA_VERSION` and update both copies together.

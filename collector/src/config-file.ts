@@ -6,7 +6,8 @@
  * overridable from the environment as COLLECTOR_<SNAKE_CASE> (see envKeyFor;
  * the leagues map as JSON under COLLECTOR_LEAGUES) so repo Actions variables
  * can retune the collector without a commit; blank/unset falls through to the
- * file, a set-but-invalid value fails loudly. The contact email stays in the
+ * file, a set-but-invalid value fails loudly. The dashboard's admin panel
+ * overrides both (ops/panel-config.ts). The contact email stays in the
  * environment only (hard rule #1) and is handled separately in config.ts.
  *
  * The config path is resolved by walking up from this module to the workspace
