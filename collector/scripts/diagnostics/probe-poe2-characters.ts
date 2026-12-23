@@ -103,13 +103,21 @@ async function main(): Promise<void> {
   await ask('get-items', { accountName: account, character, realm: 'poe2' });
   await ask('get-passive-skills', { accountName: account, character, realm: 'poe2' });
 
-  // Controls: does the account exist there at all, for PoE2, for PoE1, and does any PoE1 one work?
-  await ask('get-characters', { accountName: account, realm: 'poe2' });
-  await ask('get-characters', { accountName: account });
-  const poe1 = entriesOf(await get('PoE1 ladder', `${SITE}/api/ladders?id=Standard&limit=20`));
-  const known = poe1.find((entry) => entry.public && entry.account?.name && entry.character?.name);
-  if (!known) return;
-  await ask('get-items', { accountName: known.account!.name!, character: known.character!.name! });
+  // Controls: which games does the account's own list cover, and does a character from it work?
+  type Listed = { name?: string; realm?: string };
+  for (const extra of [{ realm: 'poe2' }, {}]) {
+    const data = await ask('get-characters', { accountName: account, ...extra });
+    const list = Array.isArray(data) ? (data as Listed[]) : [];
+    const realms = list.map((entry) => entry.realm ?? 'none');
+    const tally = [...new Set(realms)].map((r) => `${r}: ${realms.filter((x) => x === r).length}`);
+    const found = list.some((entry) => entry.name === character);
+    console.log(`realms: ${tally.join(', ')}; the PoE2 character is in the list: ${found}`);
+    const known = list.find((entry) => entry.realm === 'pc')?.name;
+    if (known && !('realm' in extra)) {
+      await ask('get-items', { accountName: account, character: known });
+      await ask('get-items', { accountName: account, character: known, realm: 'poe2' });
+    }
+  }
 }
 
 main().catch((err: unknown) => {
