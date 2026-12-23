@@ -30,6 +30,8 @@
  *                immutable snapshot once every character resolves), then run
  *                retention.
  *   retention  — usage accounting, orphaned-raw sweep, trim oldest detail.
+ *   leagues-status — the refresh-leagues workflow, after a successful refresh:
+ *                record when it happened (status/<game>/leagues.json).
  *   economy    — the ECONOMY POE.NINJA workflow (hourly): cache every
  *                documented poe.ninja poe1 economy category into one file per
  *                league at economy/<league>.json. Talks to poe.ninja only —
@@ -42,7 +44,7 @@
  * misconfigured workflow fails loudly instead of shipping an anonymous UA.
  */
 import { buildUserAgent } from './config.js';
-import { loadConfig, treeVersionFor, type CollectorConfig } from './config-file.js';
+import { treeVersionFor, type CollectorConfig } from './config-file.js';
 import { selectCollectLeague } from './select-league.js';
 import { systemClock } from './rate-limit/clock.js';
 import { DEFAULT_LIMITER_CONFIG, RateLimiter } from './rate-limit/limiter.js';
@@ -63,6 +65,16 @@ import { runRetention } from './retention/retention.js';
 import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
 import { resetAbortedCheckpoints, shouldResetAborted } from './reset-aborted.js';
+import { resolveRunConfig, serializeRunConfig, type ResolvedConfig } from './ops/panel-config.js';
+import {
+  writeActiveConfig,
+  writeEconomyStatus,
+  writeLeaguesStatus,
+  writeRosterStatus,
+  writeSnapshotStatus,
+  writeStorageStatus,
+  type StatusContext,
+} from './ops/status.js';
 import {
   buildExitCode,
   coordinateExitCode,
@@ -93,6 +105,15 @@ function makeObjectStore(): ObjectStore {
     accessKeyId: requireEnv('R2_ACCESS_KEY_ID'),
     secretAccessKey: requireEnv('R2_SECRET_ACCESS_KEY'),
   });
+}
+
+function statusContext(store: ObjectStore): StatusContext {
+  return {
+    store,
+    now: () => systemClock.now(),
+    runId: process.env['GITHUB_RUN_ID']?.trim() ?? '',
+    log: (message) => console.log(`[status] ${message}`),
+  };
 }
 
 function makeFinalizerFactory(
@@ -140,6 +161,7 @@ async function buildRoster(config: CollectorConfig, store: ObjectStore): Promise
 
   const summary = await builder.runOnce();
   emitSummary(renderBuildSummary(summary, limiter.toMemory()));
+  await writeRosterStatus(statusContext(store), config.league, summary);
   return buildExitCode(summary);
 }
 
@@ -185,7 +207,11 @@ async function snapshotIdle(_config: CollectorConfig, store: ObjectStore): Promi
   return 0;
 }
 
-async function coordinate(config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function coordinate(
+  config: CollectorConfig,
+  store: ObjectStore,
+  resolved: ResolvedConfig,
+): Promise<number> {
   const checkpointStore = new CheckpointStore(store);
   const league = await selectCollectLeague(checkpointStore, config.league);
   const coordinator = new Coordinator(
@@ -204,7 +230,8 @@ async function coordinate(config: CollectorConfig, store: ObjectStore): Promise<
   );
 
   const summary = await coordinator.runOnce();
-  emitSummary(renderCoordinateSummary(summary));
+  emitSummary(renderCoordinateSummary(summary, serializeRunConfig(resolved)));
+  await writeActiveConfig(statusContext(store), resolved);
   return coordinateExitCode();
 }
 
@@ -262,6 +289,7 @@ async function finalize(config: CollectorConfig, store: ObjectStore): Promise<nu
 
   const summary = await finalizer.runOnce();
   emitSummary(renderFinalizeSummary(summary));
+  await writeSnapshotStatus(statusContext(store), await checkpointStore.load(league));
   await retention(config, store);
   return finalizeExitCode(summary);
 }
@@ -272,10 +300,16 @@ async function retention(config: CollectorConfig, store: ObjectStore): Promise<n
     { clock: systemClock, objectStore: store, checkpointStore: new CheckpointStore(store) },
   );
   emitSummary(renderRetentionSummary(summary));
+  await writeStorageStatus(statusContext(store), summary);
   return 0;
 }
 
-async function economy(_config: CollectorConfig, store: ObjectStore): Promise<number> {
+async function leaguesStatus(store: ObjectStore): Promise<number> {
+  await writeLeaguesStatus(statusContext(store));
+  return 0;
+}
+
+async function economy(store: ObjectStore): Promise<number> {
   // Which leagues to cache is derived from the Supabase leagues endpoint
   // (active temporary leagues + Standard) rather than hardcoded; a failure to
   // resolve it fails the run loudly so the alert job fires.
@@ -317,10 +351,17 @@ async function economy(_config: CollectorConfig, store: ObjectStore): Promise<nu
 
   const summary = await collector.runOnce();
   emitSummary(renderEconomySummary(summary));
+  await writeEconomyStatus(statusContext(store), summary);
   return economyExitCode(summary);
 }
 
-const HANDLERS: Record<string, (cfg: CollectorConfig, store: ObjectStore) => Promise<number>> = {
+type ConfiguredHandler = (
+  config: CollectorConfig,
+  store: ObjectStore,
+  resolved: ResolvedConfig,
+) => Promise<number>;
+
+const HANDLERS: Record<string, ConfiguredHandler> = {
   'build-roster': buildRoster,
   'create-snapshot': createSnapshot,
   'snapshot-idle': snapshotIdle,
@@ -328,16 +369,26 @@ const HANDLERS: Record<string, (cfg: CollectorConfig, store: ObjectStore) => Pro
   work,
   finalize,
   retention,
+};
+
+/** Steps that use no setting, so a bad one cannot stop them. */
+const PLAIN_HANDLERS: Record<string, (store: ObjectStore) => Promise<number>> = {
   economy,
+  'leagues-status': leaguesStatus,
 };
 
 async function main(): Promise<number> {
   const command = process.argv[2] ?? '';
+  const plain = PLAIN_HANDLERS[command];
+  if (plain) return plain(makeObjectStore());
   const handler = HANDLERS[command];
   if (!handler) {
-    throw new Error(`unknown command "${command}" (expected ${Object.keys(HANDLERS).join(' | ')})`);
+    const known = [...Object.keys(HANDLERS), ...Object.keys(PLAIN_HANDLERS)].join(' | ');
+    throw new Error(`unknown command "${command}" (expected ${known})`);
   }
-  return handler(loadConfig(), makeObjectStore());
+  const store = makeObjectStore();
+  const resolved = await resolveRunConfig(store);
+  return handler(resolved.config, store, resolved);
 }
 
 main()

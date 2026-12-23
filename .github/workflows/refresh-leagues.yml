@@ -6,9 +6,10 @@ name: REFRESH leagues
 # owns the flatten/reshape/upsert transform. This is the external replacement
 # for that project's former in-database pipeline (pg_cron + pg_net).
 #
-# The job's only Supabase contact is one URL (/rest/v1/rpc/upsert_leagues); it
+# The refresh's only Supabase contact is one URL (/rest/v1/rpc/upsert_leagues); it
 # needs no database connection and no R2 credentials — hence its own package
-# (@pou/leagues), disjoint from the collector.
+# (@pou/leagues), disjoint from the collector. A last step, run by the collector
+# package, records in R2 that the refresh succeeded.
 on:
   # Scheduled cron disabled: cadence is driven by an external cron scheduler,
   # which dispatches this workflow. The GH cron is
@@ -62,6 +63,16 @@ jobs:
 
       - name: Fetch PoE leagues and upsert into Supabase
         run: pnpm --filter @pou/leagues run refresh
+
+      # Tells the dashboard's admin panel and the stale alerts that the list is
+      # fresh. The credentials are scoped to this step: the refresh needs none.
+      - name: Record the refresh
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: pnpm --filter @pou/collector run leagues-status
 
   # Failure alerting: open or update a single pinned issue when the refresh
   # failed, deduped by a stable title + label (same pattern as the economy and
