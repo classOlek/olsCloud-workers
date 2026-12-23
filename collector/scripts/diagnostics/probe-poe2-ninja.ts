@@ -35,6 +35,10 @@ interface IndexState {
 async function main(): Promise<void> {
   const indexText = await get('index', '/poe2/api/data/index-state');
   if (indexText === undefined) return;
+  // The index holds leagues and snapshots only, no players.
+  for (const [key, value] of Object.entries(JSON.parse(indexText) as Record<string, unknown>)) {
+    console.log(`${key}: ${JSON.stringify(value).slice(0, 900)}`);
+  }
   const versions = (JSON.parse(indexText) as IndexState).snapshotVersions ?? [];
   console.log(JSON.stringify(versions).slice(0, 1200));
   const snapshot = versions.find((v) => v.name === league) ?? versions[0];
