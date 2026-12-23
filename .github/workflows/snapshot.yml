@@ -59,15 +59,9 @@ env:
   # Hard rule #1: identifiable User-Agent with a contact address. The
   # collector throws without it (intended) — a misconfigured run fails loudly.
   COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
-  # Optional overrides, in precedence order: repository Actions variable →
-  # config file (blank falls through; league/depth dispatch inputs live on the
-  # create-snapshot workflow now). Every config key is overridable as
-  # COLLECTOR_<SNAKE_CASE> (config-file.ts envKeyFor); COLLECTOR_LEAGUES is the
-  # league → tree-version map as JSON. Variables live in Settings → Secrets and
-  # variables → Actions → Variables; they hold no credentials, so plaintext
-  # variables (not secrets) are fine. The vars context is snapshotted when the
-  # run starts, so the coordinator and every worker of one fire always agree
-  # on workerCount (the state-line ownership split stays disjoint).
+  # Settings are edited in the dashboard's admin panel, which overrides everything here.
+  # These repository Actions variables only apply to settings the panel has never saved; below them
+  # comes config/collector.json. Full order: collector/src/ops/panel-config.ts.
   COLLECTOR_LEAGUE: ${{ vars.COLLECTOR_LEAGUE }}
   COLLECTOR_DEPTH: ${{ vars.COLLECTOR_DEPTH }}
   COLLECTOR_TREE_URL: ${{ vars.COLLECTOR_TREE_URL }}
@@ -100,6 +94,10 @@ jobs:
       # silently idling the workers forever).
       has_work: ${{ steps.coordinate.outputs.has_work }}
       workers: ${{ steps.coordinate.outputs.workers }}
+      # The settings every job of this run uses (collector/src/ops/panel-config.ts). Later jobs must
+      # not resolve their own: a save in the admin panel between two jobs would change the worker
+      # count, and with it which slot owns which character.
+      run_config: ${{ steps.coordinate.outputs.run_config }}
     steps:
       - uses: actions/checkout@v4
 
@@ -135,6 +133,7 @@ jobs:
         worker: ${{ fromJSON(needs.coordinate.outputs.workers) }}
     env:
       WORKER_INDEX: ${{ matrix.worker }}
+      COLLECTOR_RUN_CONFIG: ${{ needs.coordinate.outputs.run_config }}
     steps:
       - uses: actions/checkout@v4
 
@@ -165,6 +164,8 @@ jobs:
     if: always() && needs.coordinate.result == 'success' && needs.work.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      COLLECTOR_RUN_CONFIG: ${{ needs.coordinate.outputs.run_config }}
     steps:
       - uses: actions/checkout@v4
 
