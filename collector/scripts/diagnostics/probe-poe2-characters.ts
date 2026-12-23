@@ -90,16 +90,26 @@ async function main(): Promise<void> {
   );
   console.log(`\nentries: ${entries.length}, public: ${entries.filter((e) => e.public).length}`);
 
-  const picked = [...entries].sort((a, b) => Number(!!b.public) - Number(!!a.public)).slice(0, 3);
-  for (const [i, entry] of picked.entries()) {
-    const query = new URLSearchParams({
-      accountName: entry.account!.name!,
-      character: entry.character!.name!,
-      realm: 'poe2',
-    }).toString();
-    await get(`#${i} get-items`, `${SITE}/character-window/get-items?${query}`);
-    await get(`#${i} get-passive-skills`, `${SITE}/character-window/get-passive-skills?${query}`);
-  }
+  const [first] = entries.filter((entry) => entry.public);
+  if (!first) return;
+  console.log(JSON.stringify(shape(first)));
+  const account = first.account!.name!;
+  const character = first.character!.name!;
+  const ask = (endpoint: string, params: Record<string, string>) =>
+    get(
+      `${endpoint} (${Object.keys(params).join(', ')})`,
+      `${SITE}/character-window/${endpoint}?${new URLSearchParams(params).toString()}`,
+    );
+  await ask('get-items', { accountName: account, character, realm: 'poe2' });
+  await ask('get-passive-skills', { accountName: account, character, realm: 'poe2' });
+
+  // Controls: does the account exist there at all, for PoE2, for PoE1, and does any PoE1 one work?
+  await ask('get-characters', { accountName: account, realm: 'poe2' });
+  await ask('get-characters', { accountName: account });
+  const poe1 = entriesOf(await get('PoE1 ladder', `${SITE}/api/ladders?id=Standard&limit=20`));
+  const known = poe1.find((entry) => entry.public && entry.account?.name && entry.character?.name);
+  if (!known) return;
+  await ask('get-items', { accountName: known.account!.name!, character: known.character!.name! });
 }
 
 main().catch((err: unknown) => {
