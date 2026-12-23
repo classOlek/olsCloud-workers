@@ -333,7 +333,8 @@ export class EconomyCollector {
         if (outcome.kind === 'ok') {
           // PoE2's index lists leagues nobody trades in. Currency comes first and every economy has
           // it, so one request is enough to know. PoE1 keeps writing what it is given.
-          if (this.config.game === 'poe2' && fetched === 0 && !hasLines(outcome.data)) {
+          const first = fetched === 0 && failures.length === 0;
+          if (this.config.game === 'poe2' && first && !hasLines(outcome.data)) {
             this.deps.log(`${league}: no prices, skipped`);
             return { league, categoriesFetched: 0, failures: [], written: false, empty: true };
           }

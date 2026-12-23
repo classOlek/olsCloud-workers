@@ -209,6 +209,18 @@ describe('EconomyCollector for PoE2', () => {
     expect(summary.leagues.map((l) => l.written)).toEqual([true, true]);
   });
 
+  it('does not take a league for empty when its currency request failed', async () => {
+    const { http } = makeHttp((req) => {
+      if (req.url.includes('league=Standard&type=Currency')) {
+        return { status: 404, headers: {}, body: '' };
+      }
+      return req.url.includes('type=Fragments') ? nothing : undefined;
+    });
+    const summary = await collect(http, new MemoryObjectStore());
+    expect(summary.leagues[1]!.failures).toHaveLength(1);
+    expect(economyExitCode(summary)).toBe(1);
+  });
+
   it('fails when no league has prices, or when the only failure hides behind an empty one', async () => {
     const allEmpty = await collect(makeHttp(() => nothing).http, new MemoryObjectStore());
     expect(economyExitCode(allEmpty)).toBe(1);
