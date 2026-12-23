@@ -19,7 +19,6 @@
  */
 import type { SnapshotManifest } from '@classolek/shared';
 import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.js';
-import type { CollectorConfig } from '../config-file.js';
 import type { EconomySummary } from '../economy/poe-ninja.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
@@ -128,11 +127,6 @@ export function writeStorageStatus(ctx: StatusContext, summary: RetentionSummary
 
 /** The values the newest collect run is using, so the panel never has to guess a default. */
 export function writeActiveConfig(ctx: StatusContext, resolved: ResolvedConfig): Promise<void> {
-  const {
-    treeUrl: _treeUrl,
-    paceFileTtlHours: _pace,
-    ...values
-  }: CollectorConfig = resolved.config;
   return write(ctx, statusKey('active-config'), () => ({
     revisions: resolved.revisions,
     values: resolved.config,
