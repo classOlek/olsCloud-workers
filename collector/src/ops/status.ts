@@ -135,6 +135,6 @@ export function writeActiveConfig(ctx: StatusContext, resolved: ResolvedConfig):
   }: CollectorConfig = resolved.config;
   return write(ctx, statusKey('active-config'), () => ({
     revisions: resolved.revisions,
-    values,
+    values: resolved.config,
   }));
 }

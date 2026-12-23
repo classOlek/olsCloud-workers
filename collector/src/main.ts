@@ -44,7 +44,7 @@
  * misconfigured workflow fails loudly instead of shipping an anonymous UA.
  */
 import { buildUserAgent } from './config.js';
-import { loadConfig, treeVersionFor, type CollectorConfig } from './config-file.js';
+import { treeVersionFor, type CollectorConfig } from './config-file.js';
 import { selectCollectLeague } from './select-league.js';
 import { systemClock } from './rate-limit/clock.js';
 import { DEFAULT_LIMITER_CONFIG, RateLimiter } from './rate-limit/limiter.js';

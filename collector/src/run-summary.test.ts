@@ -143,26 +143,32 @@ describe('renderCoordinateSummary', () => {
     expect(JSON.parse(rendered.outputs[WORKERS_OUTPUT_KEY]!)).toEqual([0, 1, 2, 3]);
     expect(rendered.json.kind).toBe('coordinate');
 
-    const idle = renderCoordinateSummary({
-      ...coordinateSummary,
-      hasWork: false,
-      workers: [],
-      stopReason: 'idle',
-      pendingCount: 0,
-    }, '{}');
+    const idle = renderCoordinateSummary(
+      {
+        ...coordinateSummary,
+        hasWork: false,
+        workers: [],
+        stopReason: 'idle',
+        pendingCount: 0,
+      },
+      '{}',
+    );
     expect(idle.outputs[HAS_WORK_OUTPUT_KEY]).toBe('false');
     expect(JSON.parse(idle.outputs[WORKERS_OUTPUT_KEY]!)).toEqual([]);
   });
 
   it('surfaces a skipped wave: gate reason + when the next fire can be productive', () => {
     const blockedUntil = Date.parse('2026-07-19T21:32:53.000Z');
-    const rendered = renderCoordinateSummary({
-      ...coordinateSummary,
-      hasWork: false,
-      workers: [],
-      stopReason: 'penalty_active',
-      blockedUntil,
-    }, '{}');
+    const rendered = renderCoordinateSummary(
+      {
+        ...coordinateSummary,
+        hasWork: false,
+        workers: [],
+        stopReason: 'penalty_active',
+        blockedUntil,
+      },
+      '{}',
+    );
     expect(rendered.outputs[HAS_WORK_OUTPUT_KEY]).toBe('false');
     expect(rendered.outputs['stop_reason']).toBe('penalty_active');
     // Diagnostic: when the closed gate reopens (no workflow job consumes it).
