@@ -45,3 +45,14 @@ export interface EconomySnapshotFile {
    */
   categories: Record<EconomyEndpointKey, Record<string, unknown>>;
 }
+
+/**
+ * Which leagues have an economy file, in poe.ninja's order: the current league first. Written after
+ * the files it names. Only PoE2 has one (`poe2/economy-index.json`); PoE1 readers take their leagues
+ * from index.json.
+ */
+export interface EconomyIndexFile {
+  schemaVersion: typeof ECONOMY_SCHEMA_VERSION;
+  game: GameId;
+  leagues: { league: string; fetchedAt: string }[];
+}

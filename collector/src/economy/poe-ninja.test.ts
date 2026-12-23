@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { EconomySnapshotFile, GameId } from '@classolek/shared';
-import { ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
+import type { EconomyIndexFile, EconomySnapshotFile, GameId } from '@classolek/shared';
+import { ECONOMY_INDEX_PATH, ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
 import type { HttpRequest, HttpResponse } from '../sources/types.js';
 import { MemoryObjectStore, getJson } from '../checkpoint/object-store.js';
 import { FakeClock } from '../rate-limit/clock.js';
@@ -180,8 +180,27 @@ describe('EconomyCollector for PoE2', () => {
     expect(file!.categories.stashCurrency).toEqual({});
     expect(requests.every((req) => req.url.startsWith(`${BASE}/poe2/api/economy/`))).toBe(true);
     expect(requests.filter((req) => req.url.includes('league=Standard'))).toHaveLength(1);
-    expect(store.keys()).toEqual([economyPath('Dawn')]);
+    expect(store.keys()).toEqual([economyPath('Dawn'), ECONOMY_INDEX_PATH]);
+    expect(await getJson<EconomyIndexFile>(store, ECONOMY_INDEX_PATH)).toEqual({
+      schemaVersion: ECONOMY_SCHEMA_VERSION,
+      game: 'poe2',
+      leagues: [{ league: 'Dawn', fetchedAt: file!.fetchedAt }],
+    });
     expect(economyExitCode(summary)).toBe(0);
+  });
+
+  it('keeps a failed league in the index with the time of its last good file', async () => {
+    const store = new MemoryObjectStore();
+    await collect(makeHttp().http, store);
+    const before = (await getJson<EconomyIndexFile>(store, ECONOMY_INDEX_PATH))!.leagues;
+    const { http } = makeHttp((req) =>
+      req.url.includes('league=Dawn&type=Runes')
+        ? { status: 404, headers: {}, body: '' }
+        : undefined,
+    );
+    await makeCollector(http, store, { game: 'poe2', leagues: ['Dawn', 'New'] }).runOnce();
+    const after = (await getJson<EconomyIndexFile>(store, ECONOMY_INDEX_PATH))!.leagues;
+    expect(after).toEqual([before[0], { league: 'New', fetchedAt: expect.any(String) }]);
   });
 
   it('keeps an empty category of a league that has prices', async () => {

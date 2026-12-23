@@ -24,6 +24,8 @@ export const TREE_PREFIX = 'state/tree/';
 export const RAW_PREFIX = 'raw/';
 export const SNAPSHOTS_PREFIX = 'snapshots/';
 export const ECONOMY_PREFIX = 'economy/';
+/** Beside the files, not among them, where a league could have its name. */
+export const ECONOMY_INDEX_PATH = 'economy-index.json';
 
 /**
  * The poe.ninja economy cache for one league (public): ONE file per league,
@@ -215,7 +217,7 @@ export function parseWorkerResultKey(key: string): SnapshotRef | undefined {
 
 export function classifyKey(key: string): KeyCategory {
   if (key === INDEX_PATH) return 'index';
-  if (key.startsWith(ECONOMY_PREFIX)) return 'economy';
+  if (key.startsWith(ECONOMY_PREFIX) || key === ECONOMY_INDEX_PATH) return 'economy';
   if (key.startsWith(RAW_PREFIX)) return 'raw';
   if (key.startsWith(TREE_PREFIX)) return 'tree';
   if (/^state\/[^/]+\/roster\.json$/.test(key)) return 'roster';

@@ -13,11 +13,16 @@
  * good file untouched and fails the run — a partially-overwritten cache would
  * silently drop categories readers already relied on.
  */
-import type { EconomyEndpointKey, EconomySnapshotFile, GameId } from '@classolek/shared';
-import { ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
+import type {
+  EconomyEndpointKey,
+  EconomyIndexFile,
+  EconomySnapshotFile,
+  GameId,
+} from '@classolek/shared';
+import { ECONOMY_INDEX_PATH, ECONOMY_SCHEMA_VERSION, economyPath } from '@classolek/shared';
 import type { Clock } from '../rate-limit/clock.js';
 import type { HttpClient } from '../sources/types.js';
-import { putJson, type ObjectStore } from '../checkpoint/object-store.js';
+import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.js';
 
 /**
  * Fallback league list used only when the caller does not supply one. The
@@ -237,6 +242,8 @@ export interface EconomyLeagueResult {
   failures: EconomyCategoryFailure[];
   /** True when the complete snapshot replaced economy/<league>.json. */
   written: boolean;
+  /** Set when written. */
+  fetchedAt?: string;
   /** poe.ninja lists the league but has no currency prices for it: not collected, not a failure. */
   empty?: boolean;
 }
@@ -287,7 +294,25 @@ export class EconomyCollector {
     for (const league of this.leagues) {
       leagues.push(await this.collectLeague(league));
     }
+    if (this.config.game === 'poe2') await this.writeIndex(leagues);
     return { leagues, requestCount: this.requestCount };
+  }
+
+  /** A league that failed keeps its last good file, and so its place in the index. */
+  private async writeIndex(results: EconomyLeagueResult[]): Promise<void> {
+    if (!results.some((result) => result.fetchedAt)) return;
+    const store = this.deps.objectStore;
+    const before = (await getJson<EconomyIndexFile>(store, ECONOMY_INDEX_PATH))?.leagues ?? [];
+    const leagues = results.flatMap(({ league, fetchedAt }) => {
+      const known = fetchedAt ?? before.find((entry) => entry.league === league)?.fetchedAt;
+      return known === undefined ? [] : [{ league, fetchedAt: known }];
+    });
+    const file: EconomyIndexFile = {
+      schemaVersion: ECONOMY_SCHEMA_VERSION,
+      game: this.config.game,
+      leagues,
+    };
+    await putJson(store, ECONOMY_INDEX_PATH, file);
   }
 
   private async collectLeague(league: string): Promise<EconomyLeagueResult> {
@@ -323,18 +348,25 @@ export class EconomyCollector {
 
     // All-or-nothing: a partial pass keeps the last good file (see header).
     const written = failures.length === 0;
+    const fetchedAt = new Date(this.deps.clock.now()).toISOString();
     if (written) {
       const file: EconomySnapshotFile = {
         schemaVersion: ECONOMY_SCHEMA_VERSION,
         game: this.config.game,
         league,
-        fetchedAt: new Date(this.deps.clock.now()).toISOString(),
+        fetchedAt,
         categories,
       };
       await putJson(this.deps.objectStore, economyPath(league), file);
       this.deps.log(`${league}: wrote ${economyPath(league)} (${fetched} categories)`);
     }
-    return { league, categoriesFetched: fetched, failures, written };
+    return {
+      league,
+      categoriesFetched: fetched,
+      failures,
+      written,
+      ...(written ? { fetchedAt } : {}),
+    };
   }
 
   private async fetchCategory(
