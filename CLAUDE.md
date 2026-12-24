@@ -12,7 +12,7 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the weekly poe2-trade-lists), claude-diagnostics
+├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the weekly poe2-trade-lists), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
@@ -39,6 +39,29 @@ Only PoE2 has `trade-lists`: the trade site's filters and stats, stored unchange
 `poe2/trade/stats.json` (`trade/trade-lists.ts`). It never retries. It refuses a list that lost more than half of its entries; if the
 site really shrank it, delete the stored file and run again. PoE1's site answers GitHub's runners with 403;
 do not work around that.
+
+**Crafting data** (`crafting-data`, both games, `collector/src/crafting/`) builds what the dashboard's crafting pages
+read from public files: RePoE's export of the game files, and for PoE1 GGG's passive tree. It sends no request to GGG. The
+contract is `docs/plans/planner-data.md` in olsCloud-dashboard. Below `planner/` (PoE1) and `poe2/planner/`:
+
+| Keys | Writer |
+|---|---|
+| `catalogs/`, `icons/`, `build-state.json` | this command |
+| `inputs/` (PoE1's trade stats, the game's mod table) | the dashboard's Worker, from what a launcher sent |
+| `solver-catalogs/` (PoE1) | olsCloud-agent |
+
+- A version is named after its content and never changes. The pointer `current.json` is written last. Only the current and
+  the previous version stay. All versions share the images in `icons/art/`.
+- A run is skipped when no source and no input changed. After a change of the code that changes the output, raise
+  `BUILDER_VERSION`, or the next run is skipped too.
+- It refuses to publish less than 80 % of the current bases, lines or tiers. If the game really shrank, delete
+  `catalogs/current.json` and run again.
+- The bots find a mod on an item by its `statId`, so `statId` must stay what they build. The rule for the names is in
+  `stat-name.ts`; the game's own mod table wins over it. After a change to the PoE1 tree, run
+  `scripts/check-poe1-parity.ts <olsCloud-agent>/Mods`: it must say "the same bytes".
+- PoE2's game files have no spawn weights, only required levels. Never publish anything there that looks like a weight.
+- The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
+  item classes: a class that is missing there is left out.
 
 **Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in
