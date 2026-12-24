@@ -8,7 +8,7 @@ import { modTypeOf, POE2_MAX_STATS, statIdOf, visibleStats } from './mod-identit
 import type { RepoeBaseItems, RepoeMods, RepoeModsByBase, RepoeTranslation } from './repoe.js';
 import { Poe2StatText } from './stat-text.js';
 import { ordinal, ordinalIgnoreCase, slug } from './text.js';
-import { tradeIdsFor, tradeStatIndex, type TradeStats } from './trade-ids.js';
+import { tradeIdFinder, type TextPart, type TradeStats } from './trade-ids.js';
 
 export interface Poe2Tier {
   name: string;
@@ -173,7 +173,7 @@ interface LineBuild {
   modType: string;
   group: string;
   tags: Set<string>;
-  tiers: Map<string, Poe2Tier & { label: string; wordings: string[][] }>;
+  tiers: Map<string, Poe2Tier & { label: string; parts: TextPart[] }>;
 }
 
 interface BaseBuild {
@@ -216,10 +216,10 @@ export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
       }
     }
   }
-  const tradeIds = tradeStatIndex(input.tradeStats);
+  const findTradeIds = tradeIdFinder(input.tradeStats);
   return [...bases.values()]
     .sort((a, b) => a.rank - b.rank || ordinalIgnoreCase(a.label, b.label))
-    .map((base) => finishBase(base, tradeIds));
+    .map((base) => finishBase(base, findTradeIds));
 }
 
 function textsByClass(
@@ -285,10 +285,10 @@ function addTier(
   }
   for (const tag of mod.implicit_tags) line.tags.add(tag);
   // All stats, not only those the bot sees: the line should read as it does in the game.
-  const { label, range, wordings } = text.line(mod.stats);
+  const { label, range, parts } = text.line(mod.stats);
   line.tiers.set(internalName, {
     label: label || internalName,
-    wordings,
+    parts,
     name: mod.name,
     min: range?.min ?? stats[0]?.min ?? 0,
     max: range?.max ?? stats[0]?.max ?? 0,
@@ -297,13 +297,15 @@ function addTier(
   });
 }
 
-function finishBase(base: BaseBuild, tradeIds: Map<string, string>): Poe2Base {
+type FindTradeIds = ReturnType<typeof tradeIdFinder>;
+
+function finishBase(base: BaseBuild, findTradeIds: FindTradeIds): Poe2Base {
   const pools: Poe2Base['pools'] = {};
   for (const name of new Set(Object.values(POOLS))) {
     const lines = base.pools.get(name);
     if (!lines) continue;
     pools[name] = [...lines.values()]
-      .map((line) => finishLine(line, tradeIds))
+      .map((line) => finishLine(line, findTradeIds))
       .sort((a, b) => ordinalIgnoreCase(a.label, b.label));
   }
   return {
@@ -315,13 +317,13 @@ function finishBase(base: BaseBuild, tradeIds: Map<string, string>): Poe2Base {
   };
 }
 
-function finishLine(line: LineBuild, tradeIds: Map<string, string>): Poe2Line {
+function finishLine(line: LineBuild, findTradeIds: FindTradeIds): Poe2Line {
   const tiers = [...line.tiers.values()].sort(
     (a, b) => a.ilvl - b.ilvl || a.min - b.min || a.max - b.max,
   );
   // The worst tier may read "an additional bolt", the best one "# additional bolts".
-  const { label, wordings } = tiers.at(-1)!;
-  const ids = tradeIdsFor(label, tradeIds, wordings);
+  const { label, parts } = tiers.at(-1)!;
+  const ids = findTradeIds(parts);
   return {
     statId: line.statId,
     label,

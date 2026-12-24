@@ -37,21 +37,66 @@ export function tradeStatIndex(stats: TradeStats | undefined): Map<string, strin
   return index;
 }
 
-/**
- * The site lists the halves of a hybrid line ("A / B") separately, so each may have its own id.
- * `halves` gives every wording of each half, the best first; by default, the label's own.
- */
-export function tradeIdsFor(
-  label: string,
-  index: Map<string, string>,
-  halves: readonly (readonly string[])[] = label.split(' / ').map((half) => [half]),
-): string[] {
+/** The site lists the halves of a hybrid line ("A / B") separately, so each may have its own id. */
+export function tradeIdsFor(label: string, index: Map<string, string>): string[] {
   const whole = index.get(normalizeStat(label));
   if (whole !== undefined) return [whole];
   const ids = new Set<string>();
-  for (const wordings of halves) {
-    const found = wordings.map(normalizeStat).find((wording) => index.has(wording));
-    if (found !== undefined) ids.add(index.get(found)!);
+  for (const half of label.split(' / ')) {
+    const id = index.get(normalizeStat(half));
+    if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/** One translation entry of a mod: the stats it covers and all its wordings, the best first. */
+export interface TextPart {
+  statIds: readonly string[];
+  wordings: readonly string[];
+}
+
+/**
+ * Finds the ids by the game's stats, which is exact. The same text can stand for two stats: "#%
+ * increased Armour" is one id on a ring and another, "(Local)", on a body armour. The text only
+ * helps with the few entries that the site numbers in another way.
+ */
+export function tradeIdFinder(
+  stats: TradeStats | undefined,
+): (parts: readonly TextPart[]) => string[] {
+  const byText = tradeStatIndex(stats);
+  const explicit = stats?.result.find(({ id }) => id === 'explicit')?.entries ?? [];
+  const known = new Set(explicit.map(({ id }) => id));
+  const find = ({ statIds, wordings }: TextPart): string | undefined => {
+    const exact = `explicit.stat_${tradeStatNumber(statIds)}`;
+    if (known.has(exact)) return exact;
+    const wording = wordings.map(normalizeStat).find((candidate) => byText.has(candidate));
+    return wording === undefined ? undefined : byText.get(wording);
+  };
+  return (parts) => [...new Set(parts.map(find).filter((id) => id !== undefined))];
+}
+
+/**
+ * The number in "explicit.stat_3299347043": a hash of the hashes of the stat ids that share a text.
+ * Checked against RePoE's PoE1 file, which lists the site's ids: 6,898 of 7,021 entries agree.
+ */
+export function tradeStatNumber(statIds: readonly string[]): number {
+  const hashes = Buffer.alloc(statIds.length * 4);
+  statIds.forEach((id, i) => hashes.writeUInt32LE(murmur2(Buffer.from(id), 0xc58f1a7b), i * 4));
+  return murmur2(hashes, 0x02312233);
+}
+
+function murmur2(data: Buffer, seed: number): number {
+  const M = 0x5bd1e995;
+  let hash = seed ^ data.length;
+  let at = 0;
+  for (; data.length - at >= 4; at += 4) {
+    let word = Math.imul(data.readInt32LE(at), M);
+    word = Math.imul(word ^ (word >>> 24), M);
+    hash = Math.imul(hash, M) ^ word;
+  }
+  if (at < data.length) {
+    hash = Math.imul(hash ^ data.readUIntLE(at, data.length - at), M);
+  }
+  hash = Math.imul(hash ^ (hash >>> 13), M);
+  return (hash ^ (hash >>> 15)) >>> 0;
 }

@@ -50,7 +50,7 @@ import type { Web } from './web.js';
 export const CRAFTING_DATA_WORKER = 'crafting-data';
 
 /** Raise it when a change of this code changes what it builds, or the next run is skipped. */
-const BUILDER_VERSION = 1;
+const BUILDER_VERSION = 2;
 
 /** Less than this share of the current version looks like a broken source, not like a patch. */
 const MIN_SHARE = 0.8;

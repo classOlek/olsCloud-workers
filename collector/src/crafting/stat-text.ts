@@ -3,7 +3,7 @@
  * translation files.
  */
 import type { RepoeStat, RepoeTranslation, RepoeTranslationForm } from './repoe.js';
-import { withoutMarkup } from './trade-ids.js';
+import { withoutMarkup, type TextPart } from './trade-ids.js';
 
 /** {0}, {0:+d} or {}. */
 const PLACEHOLDER = /\{(\d*)(?::[^}]*)?\}/g;
@@ -88,10 +88,10 @@ export interface Poe2Line {
   /** The range of the first number in the label, in the label's unit; null without a number. */
   range: { min: number; max: number } | null;
   /**
-   * Per part of the label, all its wordings ("reduced", "increased"), the label's own first. The
-   * trade site lists only one of them.
+   * The parts of the label. Each has all its wordings ("reduced", "increased"), the label's own
+   * first, because the trade site lists only one of them.
    */
-  wordings: string[][];
+  parts: TextPart[];
 }
 
 /** PoE2's lines: the form follows the mod's real values, so they read like the text in the game. */
@@ -109,8 +109,7 @@ export class Poe2StatText {
     const byId = new Map(stats.map((stat) => [stat.id, stat]));
     const valueOf = (id: string): number => byId.get(id)?.max || byId.get(id)?.min || 0;
     const done = new Set<string>();
-    const parts: string[] = [];
-    const wordings: string[][] = [];
+    const parts: TextPart[] = [];
     let range: Poe2Line['range'] = null;
     for (const { id } of stats) {
       // The game prints nothing for a stat that is 0.
@@ -125,12 +124,12 @@ export class Poe2StatText {
         ),
       );
       if (!form) continue;
-      const [own, ...others] = [form, ...entry.English].map((f) => withoutMarkup(template(f)));
-      parts.push(own!);
-      wordings.push([own!, ...others]);
+      const wordings = [form, ...entry.English].map((f) => withoutMarkup(template(f)));
+      parts.push({ statIds: entry.ids, wordings });
       range ??= firstRange(form, entry, byId);
     }
-    return { label: parts.filter((part) => part !== '').join(' / '), range, wordings };
+    const own = parts.map(({ wordings }) => wordings[0]!);
+    return { label: own.filter((text) => text !== '').join(' / '), range, parts };
   }
 }
 
