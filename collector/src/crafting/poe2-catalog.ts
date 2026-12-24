@@ -1,0 +1,350 @@
+/**
+ * PoE2's bases and what can roll on them. PoE2's game files hold no spawn weights, only whether a
+ * mod can roll, so nothing here may look like a weight: RePoE's `mods_by_base` gives the required
+ * level in its place.
+ */
+import type { GameMods } from './game-mods.js';
+import { modTypeOf, POE2_MAX_STATS, statIdOf, visibleStats } from './mod-identity.js';
+import type { RepoeBaseItems, RepoeMods, RepoeModsByBase, RepoeTranslation } from './repoe.js';
+import { Poe2StatText } from './stat-text.js';
+import { ordinal, ordinalIgnoreCase, slug } from './text.js';
+import { tradeIdsFor, tradeStatIndex, type TradeStats } from './trade-ids.js';
+
+export interface Poe2Tier {
+  name: string;
+  /** The first number of the label, in the label's unit; without a number, the stat's value. */
+  min: number;
+  max: number;
+  ilvl: number;
+  internalName: string;
+}
+
+export interface Poe2Line {
+  /** Null when nothing can ask for the mod (corrupted implicits). */
+  statId: string | null;
+  label: string;
+  modType: string;
+  group: string;
+  tags: string[];
+  tradeStatIds?: string[];
+  /** From worst to best. */
+  tiers: Poe2Tier[];
+}
+
+export interface Poe2Base {
+  key: string;
+  label: string;
+  group: string;
+  baseNames: string[];
+  pools: Record<string, Poe2Line[]>;
+}
+
+export interface Poe2Index {
+  schema: 1;
+  weights: false;
+  builtAt: string;
+  groups: {
+    name: string;
+    /** `pools` are the names of the pools in `bases/<key>.json`. */
+    bases: { key: string; label: string; baseNames: string[]; pools: string[] }[];
+  }[];
+}
+
+export interface Poe2CatalogInput {
+  mods: RepoeMods;
+  modsByBase: RepoeModsByBase;
+  baseItems: RepoeBaseItems;
+  /** One list per file of `POE2_TRANSLATIONS`. */
+  translations: Record<Poe2TranslationFile, RepoeTranslation[]>;
+  tradeStats: TradeStats | undefined;
+  gameMods: GameMods | undefined;
+}
+
+export type Poe2TranslationFile = 'stat' | 'endgame_map' | 'tablet' | 'sanctum_relic';
+
+// Ours, not RePoE's: look at these tables when a patch adds item classes or tags.
+
+const ATTRIBUTES: Record<string, string> = {
+  str_armour: 'STR',
+  dex_armour: 'DEX',
+  int_armour: 'INT',
+  str_dex_armour: 'STR/DEX',
+  str_int_armour: 'STR/INT',
+  dex_int_armour: 'DEX/INT',
+  str_dex_int_armour: 'STR/DEX/INT',
+};
+
+/** Wands and staves of one element roll only that element's spell mods. */
+const ELEMENTS: Record<string, string> = {
+  fire_implicit_skill: 'Fire',
+  cold_implicit_skill: 'Cold',
+  lightning_implicit_skill: 'Lightning',
+  physical_implicit_skill: 'Physical',
+  chaos_implicit_skill: 'Chaos',
+};
+
+interface CraftableClass {
+  group: string;
+  label: string;
+  /**
+   * Tag -> what it adds to the label, in the order of display. Without the field, all bases of the
+   * class roll the same mods. "name" makes every base its own entry, named after itself.
+   */
+  variants?: Record<string, string> | 'name';
+  /** A base without a variant tag is a leftover of the game files that nobody can craft. */
+  variantRequired?: true;
+  /** File with the class's own texts; the general one comes after it. */
+  texts?: Poe2TranslationFile;
+}
+
+const ARMOUR = { variants: ATTRIBUTES, variantRequired: true } as const;
+
+/** In the order of display. A class that is not here cannot be crafted, or is not in the game. */
+const CLASSES: Record<string, CraftableClass> = {
+  'Body Armour': { group: 'Body Armours', label: 'Body Armour', ...ARMOUR },
+  Boots: { group: 'Boots', label: 'Boots', ...ARMOUR },
+  Gloves: { group: 'Gloves', label: 'Gloves', ...ARMOUR },
+  Helmet: { group: 'Helmets', label: 'Helmet', ...ARMOUR },
+  TowerShield: {
+    group: 'Offhands',
+    label: 'Tower Shield',
+    variants: { str_shield: '' },
+    variantRequired: true,
+  },
+  Targe: { group: 'Offhands', label: 'Targe' },
+  CrestShield: { group: 'Offhands', label: 'Crest Shield' },
+  Buckler: { group: 'Offhands', label: 'Buckler' },
+  Focus: { group: 'Offhands', label: 'Focus' },
+  Quiver: { group: 'Offhands', label: 'Quiver' },
+  Amulet: { group: 'Jewellery', label: 'Amulet' },
+  Ring: { group: 'Jewellery', label: 'Ring' },
+  Belt: { group: 'Jewellery', label: 'Belt' },
+  'One Hand Mace': { group: 'One-Handed Weapons', label: 'One Hand Mace' },
+  'One Hand Sword': { group: 'One-Handed Weapons', label: 'One Hand Sword' },
+  'One Hand Axe': { group: 'One-Handed Weapons', label: 'One Hand Axe' },
+  Spear: { group: 'One-Handed Weapons', label: 'Spear' },
+  Flail: { group: 'One-Handed Weapons', label: 'Flail' },
+  Dagger: { group: 'One-Handed Weapons', label: 'Dagger' },
+  Claw: { group: 'One-Handed Weapons', label: 'Claw' },
+  Sceptre: { group: 'One-Handed Weapons', label: 'Sceptre' },
+  Wand: { group: 'One-Handed Weapons', label: 'Wand', variants: ELEMENTS },
+  'Two Hand Mace': { group: 'Two-Handed Weapons', label: 'Two Hand Mace' },
+  'Two Hand Sword': { group: 'Two-Handed Weapons', label: 'Two Hand Sword' },
+  'Two Hand Axe': { group: 'Two-Handed Weapons', label: 'Two Hand Axe' },
+  Warstaff: { group: 'Two-Handed Weapons', label: 'Quarterstaff' },
+  Bow: { group: 'Two-Handed Weapons', label: 'Bow' },
+  Crossbow: { group: 'Two-Handed Weapons', label: 'Crossbow', variants: { cannon: 'Cannon' } },
+  TrapTool: { group: 'Two-Handed Weapons', label: 'Trap' },
+  Talisman: { group: 'Two-Handed Weapons', label: 'Talisman' },
+  Staff: { group: 'Two-Handed Weapons', label: 'Staff', variants: ELEMENTS },
+  LifeFlask: { group: 'Flasks', label: 'Life Flask' },
+  ManaFlask: { group: 'Flasks', label: 'Mana Flask' },
+  UtilityFlask: { group: 'Charms', label: 'Charm' },
+  Jewel: { group: 'Jewels', label: 'Jewel', variants: 'name' },
+  Map: {
+    group: 'Waystones',
+    label: 'Waystone',
+    variants: {
+      map_key_low: 'Tiers 1-5',
+      map_key_medium: 'Tiers 6-10',
+      map_key_high: 'Tiers 11-15',
+      map_key_highest: 'Tier 16',
+    },
+    variantRequired: true,
+    texts: 'endgame_map',
+  },
+  TowerAugmentation: { group: 'Tablets', label: 'Tablet', variants: 'name', texts: 'tablet' },
+  Relic: {
+    group: 'Relics',
+    label: 'Relic',
+    variants: {
+      small_sanctum_relic: 'Small',
+      medium_sanctum_relic: 'Medium',
+      large_sanctum_relic: 'Large',
+    },
+    texts: 'sanctum_relic',
+  },
+};
+
+const POOLS: Record<string, string> = { prefix: 'Base', suffix: 'Base', corrupted: 'Corrupted' };
+
+interface LineBuild {
+  statId: string | null;
+  modType: string;
+  group: string;
+  tags: Set<string>;
+  tiers: Map<string, Poe2Tier & { label: string; wordings: string[][] }>;
+}
+
+interface BaseBuild {
+  key: string;
+  label: string;
+  group: string;
+  rank: number;
+  baseNames: Set<string>;
+  /** Pool -> line key -> line. */
+  pools: Map<string, Map<string, LineBuild>>;
+}
+
+/** The bases in the order of display. */
+export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
+  const bases = new Map<string, BaseBuild>();
+  const texts = textsByClass(input.translations);
+  for (const variants of Object.values(input.modsByBase)) {
+    for (const [signature, variant] of Object.entries(variants)) {
+      const items = variant.bases
+        .flatMap((id) => input.baseItems[id] ?? [])
+        .filter((item) => item.release_state === 'released' && item.name !== '');
+      const itemClass = items[0]?.item_class ?? '';
+      if (!Object.hasOwn(CLASSES, itemClass)) continue;
+      const tags = signature.split(',');
+      // Placeholders such as "Energy Blade". Jewels carry the tag although they drop.
+      if (tags.includes('not_for_sale') && itemClass !== 'Jewel') continue;
+
+      for (const [name, baseNames] of baseLabels(CLASSES[itemClass]!, tags, items)) {
+        const base = openBase(bases, itemClass, name);
+        for (const baseName of baseNames) base.baseNames.add(baseName);
+        for (const [pool, groups] of Object.entries(variant.mods)) {
+          const poolName = POOLS[pool];
+          if (poolName === undefined) continue;
+          for (const [group, names] of Object.entries(groups)) {
+            for (const internalName of Object.keys(names)) {
+              addTier(base, poolName, group, internalName, input, texts(itemClass));
+            }
+          }
+        }
+      }
+    }
+  }
+  const tradeIds = tradeStatIndex(input.tradeStats);
+  return [...bases.values()]
+    .sort((a, b) => a.rank - b.rank || ordinalIgnoreCase(a.label, b.label))
+    .map((base) => finishBase(base, tradeIds));
+}
+
+function textsByClass(
+  files: Poe2CatalogInput['translations'],
+): (itemClass: string) => Poe2StatText {
+  const general = new Poe2StatText([files.stat]);
+  const special = new Map<string, Poe2StatText>();
+  for (const [itemClass, { texts }] of Object.entries(CLASSES)) {
+    if (texts) special.set(itemClass, new Poe2StatText([files[texts], files.stat]));
+  }
+  return (itemClass) => special.get(itemClass) ?? general;
+}
+
+/** The labels this signature's bases belong to, with the names of the bases. */
+function baseLabels(
+  itemClass: CraftableClass,
+  tags: readonly string[],
+  items: readonly { name: string }[],
+): [string, string[]][] {
+  const { label, variants, variantRequired } = itemClass;
+  if (variants === 'name') return items.map(({ name }) => [name, [name]]);
+  const names = items.map(({ name }) => name);
+  const tag = Object.keys(variants ?? {}).find((candidate) => tags.includes(candidate));
+  if (tag === undefined) return variantRequired ? [] : [[label, names]];
+  const suffix = variants![tag];
+  return [[suffix ? `${label} (${suffix})` : label, names]];
+}
+
+function openBase(bases: Map<string, BaseBuild>, itemClass: string, label: string): BaseBuild {
+  const { group, variants } = CLASSES[itemClass]!;
+  const key = slug(`${group}-${label}`);
+  let base = bases.get(key);
+  if (!base) {
+    const suffix = /\((.+)\)$/.exec(label)?.[1] ?? '';
+    const variantRank = typeof variants === 'object' ? Object.values(variants).indexOf(suffix) : -1;
+    const rank = Object.keys(CLASSES).indexOf(itemClass) * 100 + variantRank;
+    base = { key, label, group, rank, baseNames: new Set(), pools: new Map() };
+    bases.set(key, base);
+  }
+  return base;
+}
+
+function addTier(
+  base: BaseBuild,
+  poolName: string,
+  group: string,
+  internalName: string,
+  { mods, gameMods }: Poe2CatalogInput,
+  text: Poe2StatText,
+): void {
+  const mod = mods[internalName];
+  if (!mod) throw new Error(`mods.json lacks "${internalName}", which mods_by_base.json names`);
+  const stats = visibleStats(internalName, mod, gameMods, text.knows, POE2_MAX_STATS);
+  const statId = statIdOf(mod, stats, gameMods);
+
+  let pool = base.pools.get(poolName);
+  if (!pool) base.pools.set(poolName, (pool = new Map()));
+  const lineKey = statId ?? internalName;
+  let line = pool.get(lineKey);
+  if (!line) {
+    line = { statId, modType: modTypeOf(mod), group, tags: new Set(), tiers: new Map() };
+    pool.set(lineKey, line);
+  }
+  for (const tag of mod.implicit_tags) line.tags.add(tag);
+  // All stats, not only those the bot sees: the line should read as it does in the game.
+  const { label, range, wordings } = text.line(mod.stats);
+  line.tiers.set(internalName, {
+    label: label || internalName,
+    wordings,
+    name: mod.name,
+    min: range?.min ?? stats[0]?.min ?? 0,
+    max: range?.max ?? stats[0]?.max ?? 0,
+    ilvl: mod.required_level,
+    internalName,
+  });
+}
+
+function finishBase(base: BaseBuild, tradeIds: Map<string, string>): Poe2Base {
+  const pools: Poe2Base['pools'] = {};
+  for (const name of new Set(Object.values(POOLS))) {
+    const lines = base.pools.get(name);
+    if (!lines) continue;
+    pools[name] = [...lines.values()]
+      .map((line) => finishLine(line, tradeIds))
+      .sort((a, b) => ordinalIgnoreCase(a.label, b.label));
+  }
+  return {
+    key: base.key,
+    label: base.label,
+    group: base.group,
+    baseNames: [...base.baseNames].sort(ordinalIgnoreCase),
+    pools,
+  };
+}
+
+function finishLine(line: LineBuild, tradeIds: Map<string, string>): Poe2Line {
+  const tiers = [...line.tiers.values()].sort(
+    (a, b) => a.ilvl - b.ilvl || a.min - b.min || a.max - b.max,
+  );
+  // The worst tier may read "an additional bolt", the best one "# additional bolts".
+  const { label, wordings } = tiers.at(-1)!;
+  const ids = tradeIdsFor(label, tradeIds, wordings);
+  return {
+    statId: line.statId,
+    label,
+    modType: line.modType,
+    group: line.group,
+    tags: [...line.tags].sort(ordinal),
+    ...(ids.length > 0 ? { tradeStatIds: ids } : {}),
+    tiers: tiers.map(({ name, min, max, ilvl, internalName }) => ({
+      name,
+      min,
+      max,
+      ilvl,
+      internalName,
+    })),
+  };
+}
+
+export function poe2Index(bases: readonly Poe2Base[], builtAt: string): Poe2Index {
+  const groups: Poe2Index['groups'] = [];
+  for (const { key, label, group, baseNames, pools } of bases) {
+    let entry = groups.find(({ name }) => name === group);
+    if (!entry) groups.push((entry = { name: group, bases: [] }));
+    entry.bases.push({ key, label, baseNames, pools: Object.keys(pools) });
+  }
+  return { schema: 1, weights: false, builtAt, groups };
+}

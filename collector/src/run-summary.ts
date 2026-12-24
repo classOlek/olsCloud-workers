@@ -8,7 +8,7 @@
  * line to stdout so a run is greppable in the logs.
  */
 import { appendFileSync } from 'node:fs';
-import type { LimiterMemory } from '@classolek/shared';
+import type { GameId, LimiterMemory } from '@classolek/shared';
 import { pendingOfTally } from '@classolek/shared';
 import type { CoordinatorSummary } from './run/coordinator.js';
 import type { BuildSummary } from './run/build-roster.js';
@@ -18,6 +18,7 @@ import type { FinalizeSummary } from './run/finalize.js';
 import type { TransformSummary } from './transform/transform.js';
 import type { RetentionSummary } from './retention/retention.js';
 import { economyComplete, type EconomySummary } from './economy/poe-ninja.js';
+import type { CraftingSummary } from './crafting/crafting-data.js';
 import type { TradeListsSummary } from './trade/trade-lists.js';
 
 /**
@@ -443,6 +444,25 @@ export function renderTradeListsSummary(summary: TradeListsSummary): RenderedSum
     markdown: ['## PoE2 trade lists', '', text].join('\n'),
     outputs: {},
     json: { kind: 'trade_lists', ...summary },
+  };
+}
+
+export function renderCraftingDataSummary(game: GameId, summary: CraftingSummary): RenderedSummary {
+  const { version, versionBuiltAt, changed, steps, gameCheck } = summary;
+  return {
+    markdown: [
+      `## ${game === 'poe2' ? 'PoE2' : 'PoE1'} crafting data`,
+      '',
+      `Version ${version} of ${versionBuiltAt}, ${changed ? 'something new published' : 'nothing new'}.`,
+      '',
+      table(
+        ['step', 'state', 'detail'],
+        steps.map((step) => [step.label, step.state, step.detail]),
+      ),
+      ...(gameCheck?.examples.length ? ['', ...gameCheck.examples.map((text) => `- ${text}`)] : []),
+    ].join('\n'),
+    outputs: {},
+    json: { kind: 'crafting_data', ...summary },
   };
 }
 

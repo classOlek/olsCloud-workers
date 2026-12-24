@@ -41,6 +41,9 @@
  *   trade-lists — the POE2 TRADE LISTS workflow (weekly, PoE2 only): store the
  *                trade site's lists of filters and stats unchanged. Two
  *                requests, no retry; written only if both answers are good.
+ *   crafting-data — the CRAFTING DATA workflows (both games): build the planner's
+ *                bases, mod pools and icons from public files and publish them
+ *                below planner/. No GGG request.
  *
  * COLLECTOR_GAME picks the game (default poe1). PoE2 has only the commands in
  * POE2_COMMANDS; its data lives below `poe2/`.
@@ -76,6 +79,8 @@ import { runRetention } from './retention/retention.js';
 import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
 import { collectTradeLists } from './trade/trade-lists.js';
+import { buildCraftingData } from './crafting/crafting-data.js';
+import { createWeb } from './crafting/web.js';
 import { resetAbortedCheckpoints, shouldResetAborted } from './reset-aborted.js';
 import {
   gameOf,
@@ -85,6 +90,8 @@ import {
 } from './ops/panel-config.js';
 import {
   writeActiveConfig,
+  writeCraftingDataFailure,
+  writeCraftingDataStatus,
   writeEconomyStatus,
   writeLeaguesStatus,
   writeRosterStatus,
@@ -102,6 +109,7 @@ import {
   finalizeExitCode,
   renderBuildSummary,
   renderCoordinateSummary,
+  renderCraftingDataSummary,
   renderCreateSummary,
   renderEconomySummary,
   renderFinalizeSummary,
@@ -445,6 +453,23 @@ async function tradeLists(run: Run): Promise<number> {
   return 0;
 }
 
+async function craftingData(run: Run): Promise<number> {
+  try {
+    const summary = await buildCraftingData(run.game, {
+      clock: systemClock,
+      web: createWeb(buildUserAgent(), systemClock),
+      store: run.store,
+      log: (message) => console.log(`[crafting] ${message}`),
+    });
+    emitSummary(renderCraftingDataSummary(run.game, summary));
+    await writeCraftingDataStatus(statusContext(run), summary);
+    return 0;
+  } catch (err) {
+    await writeCraftingDataFailure(statusContext(run), err);
+    throw err;
+  }
+}
+
 type ConfiguredHandler = (
   config: CollectorConfig,
   run: Run,
@@ -463,6 +488,7 @@ const HANDLERS: Record<string, ConfiguredHandler> = {
 
 /** Steps that use no setting, so a bad one cannot stop them. */
 const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
+  'crafting-data': craftingData,
   economy,
   'leagues-status': leaguesStatus,
   'trade-lists': tradeLists,
@@ -471,6 +497,7 @@ const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
 /** The other commands read characters from endpoints that answer with PoE1 data for PoE2 names. */
 const POE2_COMMANDS: readonly string[] = [
   'build-roster',
+  'crafting-data',
   'economy',
   'leagues-status',
   'trade-lists',

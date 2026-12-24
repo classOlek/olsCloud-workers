@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, type OutcomeTally, type SnapshotManifest } from '@classolek/shared';
 import { MemoryObjectStore, getJson } from '../checkpoint/object-store.js';
+import { CraftingStepError, type CraftingSummary } from '../crafting/crafting-data.js';
 import {
+  writeCraftingDataFailure,
+  writeCraftingDataStatus,
   writeEconomyStatus,
   writeRosterStatus,
   writeSnapshotStatus,
@@ -152,5 +155,33 @@ describe('the other statuses', () => {
       leagues: [{ league: 'A', categoriesFetched: 1, failures: [], written: true }],
     });
     expect(logs).toEqual(['status/poe1/economy.json not written: R2 down']);
+  });
+});
+
+describe('writeCraftingDataStatus', () => {
+  const summary = { version: 'v1', changed: true } as CraftingSummary;
+
+  it('keeps the last good result beside a failure, until a run works again', async () => {
+    const { at } = setup();
+    await writeCraftingDataStatus(at(0), summary);
+    const failed = { ...at(10), runId: '43' };
+    await writeCraftingDataFailure(failed, new CraftingStepError('icons', new Error('no')));
+    expect(await read(at(0), 'crafting-data')).toEqual({
+      at: iso(0),
+      runId: '42',
+      version: 'v1',
+      changed: true,
+      lastFailure: { at: iso(10), runId: '43', step: 'icons', error: 'no' },
+    });
+    await writeCraftingDataStatus(at(20), summary);
+    expect(await read(at(0), 'crafting-data')).not.toHaveProperty('lastFailure');
+  });
+
+  it('has no `at` before the first good run', async () => {
+    const { ctx } = setup();
+    await writeCraftingDataFailure(ctx, new Error('no'));
+    expect(await read(ctx, 'crafting-data')).toEqual({
+      lastFailure: { at: iso(0), runId: '42', step: null, error: 'no' },
+    });
   });
 });

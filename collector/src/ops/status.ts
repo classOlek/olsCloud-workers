@@ -13,6 +13,7 @@
  *   status/<game>/economy.json        economy
  *   status/<game>/leagues.json        leagues-status (refresh-leagues workflow)
  *   status/<game>/active-config.json  coordinate
+ *   status/<game>/crafting-data.json  crafting-data
  *   status/poe2/trade-lists.json      trade-lists
  *   status/shared/storage.json        retention (the archive job)
  *
@@ -20,6 +21,11 @@
  */
 import type { GameId, SnapshotManifest } from '@classolek/shared';
 import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.js';
+import {
+  CRAFTING_DATA_WORKER,
+  CraftingStepError,
+  type CraftingSummary,
+} from '../crafting/crafting-data.js';
 import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
@@ -132,6 +138,34 @@ export function writeTradeListsStatus(
   return write(ctx, statusKey(TRADE_LISTS_WORKER, ctx.game), () =>
     summary.paused ? undefined : { filters: summary.filters, stats: summary.stats },
   );
+}
+
+/** A run that found nothing new counts too: the published data is current. */
+export function writeCraftingDataStatus(
+  ctx: StatusContext,
+  summary: CraftingSummary,
+): Promise<void> {
+  return write(ctx, statusKey(CRAFTING_DATA_WORKER, ctx.game), () => summary);
+}
+
+/** Adds the failure to what the last good run wrote. The next good run removes it. */
+export function writeCraftingDataFailure(ctx: StatusContext, error: unknown): Promise<void> {
+  const key = statusKey(CRAFTING_DATA_WORKER, ctx.game);
+  return write(ctx, key, async (now) => {
+    const before = await getJson<{ at: string; runId: string }>(ctx.store, key);
+    return {
+      // Undefined, so left out, until a run has worked.
+      at: before?.at,
+      runId: before?.runId,
+      ...before,
+      lastFailure: {
+        at: now,
+        runId: ctx.runId,
+        step: error instanceof CraftingStepError ? error.step : null,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    };
+  });
 }
 
 export function writeStorageStatus(ctx: StatusContext, summary: RetentionSummary): Promise<void> {
