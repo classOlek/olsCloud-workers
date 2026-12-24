@@ -1,7 +1,7 @@
 /** Where the public files come from: RePoE's export of the game files, and GGG's passive tree. */
 import type { GameId } from '@classolek/shared';
 import type { Poe2TranslationFile } from './poe2-catalog.js';
-import type { Web } from './web.js';
+import { isSameFile, type Web } from './web.js';
 
 export const REPOE_URL = 'https://repoe-fork.github.io/';
 
@@ -75,7 +75,7 @@ export async function loadSources<T extends SourceFiles>(
     const url = urlOf(game, path);
     const file = await web.get(url);
     if (!file) throw new Error(`${url}: HTTP 404`);
-    if (file.etag !== etags[name]) {
+    if (!isSameFile(file.etag, etags[name])) {
       throw new Error(
         `${url} changed while the sources were read. The next run takes the new ones`,
       );

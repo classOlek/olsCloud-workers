@@ -44,7 +44,7 @@ import type {
 } from './repoe.js';
 import { loadSources, POE1_SOURCES, POE2_SOURCES, REPOE_URL, sourceEtags } from './sources.js';
 import type { TradeStats } from './trade-ids.js';
-import type { Web } from './web.js';
+import { isSameFile, type Web } from './web.js';
 
 /** Names the status file and the workflow's worker type. */
 export const CRAFTING_DATA_WORKER = 'crafting-data';
@@ -234,9 +234,12 @@ function isSameBuild(
   catalogs: Pointer,
   icons: Pointer,
 ): boolean {
-  const { builder, sources, inputs } = last;
+  const names = Object.keys(read.sources);
   return (
-    JSON.stringify({ builder, sources, inputs }) === JSON.stringify(read) &&
+    last.builder === read.builder &&
+    JSON.stringify(last.inputs) === JSON.stringify(read.inputs) &&
+    names.length === Object.keys(last.sources).length &&
+    names.every((name) => isSameFile(last.sources[name] ?? '', read.sources[name]!)) &&
     last.catalogs === catalogs.version &&
     last.icons === icons.version
   );

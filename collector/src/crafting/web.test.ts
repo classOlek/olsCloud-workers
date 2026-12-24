@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../rate-limit/clock.js';
-import { createWeb } from './web.js';
+import { createWeb, isSameFile } from './web.js';
 
 const FILE = 'https://example.invalid/a.json';
 
@@ -14,6 +14,17 @@ function setup(...answers: (Response | Error)[]) {
   };
   return { web: createWeb('agent/1.0 (mail)', clock, fetchFn), clock, requests };
 }
+
+describe('isSameFile', () => {
+  it.each([
+    ['"6b2d1352-66bb51"', '"6b2d132e-66bb51"', true, 'one deployment, dated by two servers'],
+    ['"6b2d1352-66bb51"', '"6b2d1352-66bb52"', false, 'another size'],
+    ['"6b2d1352-66bb51"', '"6b2e1352-66bb51"', false, 'a later deployment'],
+    ['"abc"', '"abd"', false, 'other hosts'],
+  ])('%s and %s: %s (%s)', (a, b, same) => {
+    expect(isSameFile(a, b)).toBe(same);
+  });
+});
 
 describe('createWeb', () => {
   it('names itself and reads the etag without the compression mark', async () => {

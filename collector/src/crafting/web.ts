@@ -15,6 +15,20 @@ export interface Web {
   get(url: string): Promise<WebFile | undefined>;
 }
 
+/** How far apart GitHub's servers may date one deployment. */
+const SAME_DEPLOYMENT_SECONDS = 600;
+
+/**
+ * Whether two etags name the same file. GitHub Pages makes them of the time and the size
+ * ("6b2d1352-66bb51"), and its servers do not agree on the time: 36 seconds have been seen.
+ */
+export function isSameFile(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [one, other] = [a, b].map((etag) => /^"([0-9a-f]{8})-([0-9a-f]+)"$/.exec(etag));
+  if (!one || !other || one[2] !== other[2]) return false;
+  return Math.abs(parseInt(one[1]!, 16) - parseInt(other[1]!, 16)) <= SAME_DEPLOYMENT_SECONDS;
+}
+
 const MAX_ATTEMPTS = 4;
 const TIMEOUT_MILLIS = 120_000;
 /** A server that asks for a longer pause gets it: the run fails and the next one goes on. */
