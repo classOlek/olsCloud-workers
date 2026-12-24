@@ -1,0 +1,81 @@
+name: POE2 TRADE LISTS
+
+# The PoE2 trade site's lists of filters and stats, stored unchanged at
+# poe2/trade/filters.json and poe2/trade/stats.json in R2 for the dashboard.
+# Two requests a week. Scheduled here and not by olsCloud-cron, so a scheduled
+# run reads the admin panel's pause switch itself; a manual run ignores it.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch: {}
+
+concurrency:
+  group: poe2-trade-lists
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  COLLECTOR_GAME: poe2
+  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  # Identifiable User-Agent with a reachable contact address (hard rule #1).
+  # The collector throws without it.
+  COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Writes only if both answers are good. Do not add a retry: a refusal is an answer.
+      - name: Store the trade lists
+        run: pnpm --filter @pou/collector run trade-lists
+
+  # One open issue per title. No other workflow uses this title.
+  alert:
+    needs: [collect]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="PoE2 trade lists not updated"
+          LABEL="collector-alert"
+          gh label create "$LABEL" --repo "${{ github.repository }}" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          BODY="A POE2 TRADE LISTS run failed.
+
+          - Run: $RUN_URL
+          - Commit: ${{ github.sha }}
+          - When: $(date -u +%FT%TZ)
+
+          The log of the step 'Store the trade lists' gives the reason. After a refused request or a bad answer, the last good files are kept. If the site refuses the runner (403), do not work around it."
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --label "$LABEL" --body "$BODY"
+          fi

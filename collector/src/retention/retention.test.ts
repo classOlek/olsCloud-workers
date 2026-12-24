@@ -22,6 +22,7 @@ import { FakeClock } from '../rate-limit/clock.js';
 import { runRetention, type RetentionDeps } from './retention.js';
 import { archiveTables } from '../archive/archiver.js';
 import { MemoryArchiveStore } from '../archive/memory-archive-store.js';
+import { TRADE_STATS_PATH } from '../trade/trade-lists.js';
 import { fixtureManifest } from '../../test/helpers.js';
 
 function bytes(n: number): Uint8Array {
@@ -292,12 +293,13 @@ describe('runRetention usage accounting', () => {
     const poe2 = prefixedStore(store, gamePrefix('poe2'));
     await poe2.put(snapshotStatePath('L', 's1'), bytes(300));
     await poe2.put(economyPath('L'), bytes(200));
+    await poe2.put(TRADE_STATS_PATH, bytes(50));
     await store.put('state/L/roster.json', bytes(100));
 
     const summary = await runRetention({ budgetBytes: 9e9 }, makeDeps(store));
-    expect(summary.totalBytes).toBe(600);
+    expect(summary.totalBytes).toBe(650);
     expect(summary.bytesFreed).toBe(0);
-    expect(store.keys()).toHaveLength(3);
+    expect(store.keys()).toHaveLength(4);
   });
 
   it('reports usage by category', async () => {

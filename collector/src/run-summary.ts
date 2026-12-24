@@ -18,6 +18,7 @@ import type { FinalizeSummary } from './run/finalize.js';
 import type { TransformSummary } from './transform/transform.js';
 import type { RetentionSummary } from './retention/retention.js';
 import { economyComplete, type EconomySummary } from './economy/poe-ninja.js';
+import type { TradeListsSummary } from './trade/trade-lists.js';
 
 /**
  * The coordinate→worker hand-off contract, in one place. snapshot.yml fans the
@@ -431,6 +432,17 @@ export function renderEconomySummary(summary: EconomySummary): RenderedSummary {
       leagues_failed: String(summary.leagues.filter((l) => !l.written && !l.empty).length),
     },
     json: { kind: 'economy', ...summary },
+  };
+}
+
+export function renderTradeListsSummary(summary: TradeListsSummary): RenderedSummary {
+  const text = summary.paused
+    ? '_Paused in the admin panel: nothing was requested._'
+    : `${summary.filters} filters and ${summary.stats} stats written.`;
+  return {
+    markdown: ['## PoE2 trade lists', '', text].join('\n'),
+    outputs: {},
+    json: { kind: 'trade_lists', ...summary },
   };
 }
 

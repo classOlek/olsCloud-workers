@@ -124,3 +124,12 @@ export function activeRestrictionSec(rules: RateLimitRule[]): number {
   }
   return sec;
 }
+
+/** Whether a rule's state shows a window with no request left in it. */
+export function hasUsedUpLimit(rules: RateLimitRule[]): boolean {
+  return rules.some((rule) =>
+    rule.limits.some((limit) =>
+      rule.state.some((s) => s.periodSec === limit.periodSec && s.hits >= limit.hits),
+    ),
+  );
+}
