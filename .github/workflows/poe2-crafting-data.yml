@@ -1,0 +1,77 @@
+name: POE2 CRAFTING DATA
+
+# Builds PoE2's bases, mod pools and icons for the dashboard's crafting pages, from the public files
+# of RePoE, and stores them below poe2/planner/ in R2. A run without
+# anything new ends early. Dispatched by olsCloud-cron and by the admin panel.
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: poe2-crafting-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  COLLECTOR_GAME: poe2
+  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  # For the User-Agent. The collector throws without it.
+  COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The first run downloads thousands of icons. One that is stopped goes on in the next run.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the crafting data
+        run: pnpm --filter @pou/collector run crafting-data
+
+  # One open issue per title. No other workflow uses this title.
+  alert:
+    needs: [build]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="PoE2 crafting data not updated"
+          LABEL="collector-alert"
+          gh label create "$LABEL" --repo "${{ github.repository }}" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          BODY="A POE2 CRAFTING DATA run failed.
+
+          - Run: $RUN_URL
+          - Commit: ${{ github.sha }}
+          - When: $(date -u +%FT%TZ)
+
+          The log of the step 'Build the crafting data' gives the reason. The last good version stays published. If a source really shrank, the log says which file to delete."
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --label "$LABEL" --body "$BODY"
+          fi
