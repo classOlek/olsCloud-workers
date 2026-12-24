@@ -38,7 +38,7 @@
  *                league at economy/<league>.json. Talks to poe.ninja only —
  *                never GGG — and needs no collector config beyond the contact
  *                email for the User-Agent.
- *   trade-lists — the POE2 TRADE LISTS workflow (weekly, PoE2 only): store the
+ *   trade-lists — the POE2 TRADE LISTS workflow (6-hourly, PoE2 only): store the
  *                trade site's lists of filters and stats unchanged. Two
  *                requests, no retry; written only if both answers are good.
  *
