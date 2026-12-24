@@ -30,6 +30,12 @@ describe('contentTypeForKey', () => {
     expect(contentTypeForKey(snapshotStatePath('L', 's-1'))).toBe('application/gzip');
   });
 
+  it('types the icons as images', () => {
+    expect(contentTypeForKey('planner/icons/art/a.webp')).toBe('image/webp');
+    expect(contentTypeForKey('planner/icons/art/a.png')).toBe('image/png');
+    expect(contentTypeForKey('planner/icons/art/placeholder.svg')).toBe('image/svg+xml');
+  });
+
   it('falls back to octet-stream for unknown keys', () => {
     expect(contentTypeForKey('something/opaque.bin')).toBe('application/octet-stream');
   });

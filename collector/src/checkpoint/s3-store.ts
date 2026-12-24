@@ -22,6 +22,10 @@ import type { ObjectInfo, ObjectStore } from './object-store.js';
  */
 export function contentTypeForKey(key: string): string {
   if (key.endsWith('.json')) return 'application/json; charset=utf-8';
+  // The planner's icons: an SVG with any other type is not drawn at all.
+  if (key.endsWith('.webp')) return 'image/webp';
+  if (key.endsWith('.png')) return 'image/png';
+  if (key.endsWith('.svg')) return 'image/svg+xml';
   if (key.endsWith('.parquet')) return 'application/vnd.apache.parquet';
   if (key.endsWith('.ndjson.gz')) return 'application/gzip';
   return 'application/octet-stream';
