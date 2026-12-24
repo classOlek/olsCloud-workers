@@ -13,6 +13,7 @@
  *   status/<game>/economy.json        economy
  *   status/<game>/leagues.json        leagues-status (refresh-leagues workflow)
  *   status/<game>/active-config.json  coordinate
+ *   status/poe2/trade-lists.json      trade-lists
  *   status/shared/storage.json        retention (the archive job)
  *
  * Writing a status never fails a run: the data it describes is already stored.
@@ -22,6 +23,7 @@ import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.j
 import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
+import { TRADE_LISTS_WORKER, type TradeListsSummary } from '../trade/trade-lists.js';
 import type { ResolvedConfig } from './panel-config.js';
 
 export const statusKey = (name: string, scope: GameId | 'shared'): string =>
@@ -120,6 +122,16 @@ export function writeEconomyStatus(ctx: StatusContext, summary: EconomySummary):
 
 export function writeLeaguesStatus(ctx: StatusContext): Promise<void> {
   return write(ctx, statusKey('leagues', ctx.game), () => ({}));
+}
+
+/** A paused run is no result. */
+export function writeTradeListsStatus(
+  ctx: StatusContext,
+  summary: TradeListsSummary,
+): Promise<void> {
+  return write(ctx, statusKey(TRADE_LISTS_WORKER, ctx.game), () =>
+    summary.paused ? undefined : { filters: summary.filters, stats: summary.stats },
+  );
 }
 
 export function writeStorageStatus(ctx: StatusContext, summary: RetentionSummary): Promise<void> {

@@ -17,7 +17,8 @@
     "finalize": "tsx src/main.ts finalize",
     "retention": "tsx src/main.ts retention",
     "economy": "tsx src/main.ts economy",
-    "leagues-status": "tsx src/main.ts leagues-status"
+    "leagues-status": "tsx src/main.ts leagues-status",
+    "trade-lists": "tsx src/main.ts trade-lists"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.665.0",

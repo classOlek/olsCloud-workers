@@ -38,6 +38,9 @@
  *                league at economy/<league>.json. Talks to poe.ninja only —
  *                never GGG — and needs no collector config beyond the contact
  *                email for the User-Agent.
+ *   trade-lists — the POE2 TRADE LISTS workflow (weekly, PoE2 only): store the
+ *                trade site's lists of filters and stats unchanged. Two
+ *                requests, no retry; both files are written or neither.
  *
  * COLLECTOR_GAME picks the game (default poe1). PoE2 has only the commands in
  * POE2_COMMANDS; its data lives below `poe2/`.
@@ -72,6 +75,7 @@ import { GitHubArchiveStore } from './archive/github-archive-store.js';
 import { runRetention } from './retention/retention.js';
 import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
+import { collectTradeLists } from './trade/trade-lists.js';
 import { resetAbortedCheckpoints, shouldResetAborted } from './reset-aborted.js';
 import {
   gameOf,
@@ -86,6 +90,7 @@ import {
   writeRosterStatus,
   writeSnapshotStatus,
   writeStorageStatus,
+  writeTradeListsStatus,
   type StatusContext,
 } from './ops/status.js';
 import {
@@ -102,6 +107,7 @@ import {
   renderFinalizeSummary,
   renderRetentionSummary,
   renderSnapshotIdleSummary,
+  renderTradeListsSummary,
   renderWorkerSummary,
   retentionExitCode,
 } from './run-summary.js';
@@ -419,6 +425,26 @@ async function economy(run: Run): Promise<number> {
   return economyExitCode(summary);
 }
 
+async function tradeLists(run: Run): Promise<number> {
+  const summary = await collectTradeLists(
+    {
+      game: run.game,
+      scheduled: process.env['GITHUB_EVENT_NAME'] === 'schedule',
+      userAgent: buildUserAgent(),
+    },
+    {
+      clock: systemClock,
+      http: createFetchHttpClient(),
+      store: run.store,
+      bucket: run.bucket,
+      log: (message) => console.log(`[trade] ${message}`),
+    },
+  );
+  emitSummary(renderTradeListsSummary(summary));
+  await writeTradeListsStatus(statusContext(run), summary);
+  return 0;
+}
+
 type ConfiguredHandler = (
   config: CollectorConfig,
   run: Run,
@@ -439,10 +465,16 @@ const HANDLERS: Record<string, ConfiguredHandler> = {
 const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
   economy,
   'leagues-status': leaguesStatus,
+  'trade-lists': tradeLists,
 };
 
 /** The other commands read characters from endpoints that answer with PoE1 data for PoE2 names. */
-const POE2_COMMANDS: readonly string[] = ['build-roster', 'economy', 'leagues-status'];
+const POE2_COMMANDS: readonly string[] = [
+  'build-roster',
+  'economy',
+  'leagues-status',
+  'trade-lists',
+];
 
 async function main(): Promise<number> {
   const command = process.argv[2] ?? '';

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activeRestrictionSec,
   deriveWindows,
+  hasUsedUpLimit,
   parseRateLimitRules,
   parseRetryAfterMs,
   parseTuples,
@@ -98,6 +99,21 @@ describe('activeRestrictionSec', () => {
       'x-rate-limit-ip-state': '1:60:0',
     });
     expect(activeRestrictionSec(clear)).toBe(0);
+  });
+});
+
+describe('hasUsedUpLimit', () => {
+  it.each([
+    ['5:10:0,6:60:0', false],
+    ['8:10:0,8:60:0', true],
+    ['1:10:0,15:60:0', true],
+  ])('state %s: %s', (state, expected) => {
+    const rules = parseRateLimitRules({
+      'x-rate-limit-rules': 'Ip',
+      'x-rate-limit-ip': '8:10:60,15:60:120',
+      'x-rate-limit-ip-state': state,
+    });
+    expect(hasUsedUpLimit(rules)).toBe(expected);
   });
 });
 

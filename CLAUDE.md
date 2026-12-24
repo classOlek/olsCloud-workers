@@ -12,7 +12,7 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2), claude-diagnostics
+├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the weekly poe2-trade-lists), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
@@ -24,7 +24,9 @@ backstop). It dispatches build-roster at :00/:30 (never skipped) and collect
 every 10 min, skipping collect ticks while roster/new-snapshot runs are active
 (GitHub has no run priority; the dispatcher enforces it). Snapshots are
 back-to-back: build-roster triggers new-snapshot when no snapshot is live —
-there is no wall-clock snapshot cadence.
+there is no wall-clock snapshot cadence. Outside this model, GitHub itself schedules
+`poe2-trade-lists` (weekly), so that job reads its pause switch in
+`config/controls.json` itself, on scheduled runs only.
 
 **Two games.** `COLLECTOR_GAME` picks the game of a run; unset means PoE1, an unknown value stops it.
 PoE2 data has the keys of PoE1 below `poe2/` (`prefixedStore`), while `config/` and `status/` name the
@@ -32,6 +34,10 @@ game themselves. PoE2 has leagues and economy, both from poe.ninja, and a roster
 pathofexile2.com (`sources/poe2-website.ts`). PoE2 characters have no source: PoE1's `character-window` knows only
 PoE1 characters. The snapshot commands therefore refuse PoE2. **Never point a PoE1 GGG endpoint at PoE2:** they
 ignore `realm=poe2` and answer 200 with PoE1 data.
+
+Only PoE2 has `trade-lists`: the trade site's filters and stats, stored unchanged at `poe2/trade/filters.json` and
+`poe2/trade/stats.json` (`trade/trade-lists.ts`). It never retries. PoE1's site answers GitHub's runners with 403;
+do not work around that.
 
 **Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in

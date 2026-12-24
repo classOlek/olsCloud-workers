@@ -5,6 +5,7 @@ import {
   writeEconomyStatus,
   writeRosterStatus,
   writeSnapshotStatus,
+  writeTradeListsStatus,
   type StatusContext,
 } from './status.js';
 
@@ -128,6 +129,19 @@ describe('the other statuses', () => {
     );
     expect(await getJson(ctx.store, 'status/poe2/economy.json')).toMatchObject({ leagues: ['A'] });
     expect(await read(ctx, 'economy')).toBeUndefined();
+  });
+
+  it('trade lists count their entries, and a paused run is not a result', async () => {
+    const { ctx } = setup();
+    await writeTradeListsStatus(ctx, { paused: true });
+    expect(await read(ctx, 'trade-lists')).toBeUndefined();
+    await writeTradeListsStatus(ctx, { paused: false, filters: 2, stats: 3 });
+    expect(await read(ctx, 'trade-lists')).toEqual({
+      at: iso(0),
+      runId: '42',
+      filters: 2,
+      stats: 3,
+    });
   });
 
   it('a failed write is logged and does not fail the run', async () => {
