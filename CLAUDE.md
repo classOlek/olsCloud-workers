@@ -36,7 +36,8 @@ PoE1 characters. The snapshot commands therefore refuse PoE2. **Never point a Po
 ignore `realm=poe2` and answer 200 with PoE1 data.
 
 Only PoE2 has `trade-lists`: the trade site's filters and stats, stored unchanged at `poe2/trade/filters.json` and
-`poe2/trade/stats.json` (`trade/trade-lists.ts`). It never retries. PoE1's site answers GitHub's runners with 403;
+`poe2/trade/stats.json` (`trade/trade-lists.ts`). It never retries. It refuses a list that lost more than half of its entries; if the
+site really shrank it, delete the stored file and run again. PoE1's site answers GitHub's runners with 403;
 do not work around that.
 
 **Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:

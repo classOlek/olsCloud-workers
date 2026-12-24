@@ -34,10 +34,10 @@ on:
         default: ''
 
 # Share the collector's single-writer group so a diagnostic can never race a
-# snapshot run against the same R2 bucket. The PoE2 and trade probes never touch R2 and
+# snapshot run against the same R2 bucket. The PoE2 probes never touch R2 and
 # would only wait behind collect runs, or be replaced in the queue by one.
 concurrency:
-  group: ${{ (startsWith(inputs.script, 'scripts/diagnostics/probe-poe2') && 'probe-poe2') || (startsWith(inputs.script, 'scripts/diagnostics/probe-trade') && 'probe-trade') || 'snapshot-collector' }}
+  group: ${{ startsWith(inputs.script, 'scripts/diagnostics/probe-poe2') && 'probe-poe2' || 'snapshot-collector' }}
   cancel-in-progress: false
 
 permissions:

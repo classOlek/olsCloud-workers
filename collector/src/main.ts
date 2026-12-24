@@ -40,7 +40,7 @@
  *                email for the User-Agent.
  *   trade-lists — the POE2 TRADE LISTS workflow (weekly, PoE2 only): store the
  *                trade site's lists of filters and stats unchanged. Two
- *                requests, no retry; both files are written or neither.
+ *                requests, no retry; written only if both answers are good.
  *
  * COLLECTOR_GAME picks the game (default poe1). PoE2 has only the commands in
  * POE2_COMMANDS; its data lives below `poe2/`.

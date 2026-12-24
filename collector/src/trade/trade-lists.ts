@@ -5,7 +5,7 @@
  * Two requests per run, one after the other, and never a retry. Any refusal or bad answer throws
  * before anything is written, so the last good files stay.
  */
-import type { GameId } from '@classolek/shared';
+import { gamePrefix, type GameId } from '@classolek/shared';
 import type { ObjectStore } from '../checkpoint/object-store.js';
 import { isPaused } from '../ops/controls.js';
 import type { Clock } from '../rate-limit/clock.js';
@@ -106,7 +106,10 @@ async function fetchList(
     throw new Error(`${url}: bad answer: ${reason(err)}`, { cause: err });
   }
   if (before !== undefined && entries < before / 2) {
-    throw new Error(`${url}: only ${entries} entries, the stored list has ${before}`);
+    throw new Error(
+      `${url}: only ${entries} entries, the stored list has ${before}. If the site really shrank ` +
+        `it, delete ${gamePrefix(config.game)}trade/${name}.json in R2 and run again`,
+    );
   }
   deps.log(`${name}: ${entries} entries (stored: ${before ?? 'none'})`);
   return { response, count: entries };

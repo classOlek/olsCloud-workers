@@ -46,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Writes both files or neither. Do not add a retry: a refusal is an answer.
+      # Writes only if both answers are good. Do not add a retry: a refusal is an answer.
       - name: Store the trade lists
         run: pnpm --filter @pou/collector run trade-lists
 

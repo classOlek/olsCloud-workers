@@ -132,6 +132,16 @@ describe('collectTradeLists', () => {
     expect(await text(STATS_KEY)).toBe(statsOf(1));
   });
 
+  it('refuses filters that lost more than half of their entries', async () => {
+    const stored = JSON.stringify({
+      result: [{ id: 'a', filters: Array.from({ length: 99 }, (_, i) => ({ id: `f${i}` })) }],
+    });
+    const { run, text, seed } = setup(ok(FILTERS), ok(statsOf(4)));
+    await seed(FILTERS_KEY, stored);
+    await expect(run()).rejects.toThrow(/delete poe2\/trade\/filters\.json/);
+    expect(await text(FILTERS_KEY)).toBe(stored);
+  });
+
   it('refuses a list that lost more than half of its entries', async () => {
     const { bucket, run, text, seed } = setup(ok(FILTERS), ok(statsOf(4)));
     await seed(STATS_KEY, statsOf(9));
