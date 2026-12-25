@@ -12,7 +12,7 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # ci, build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
+├── .github/workflows/   # build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
@@ -114,6 +114,13 @@ consumer (the web reader) by hand — a change here is a schema change: bump
   SQL (golden-file inputs → expected Parquet/aggregates).
 - Commits: imperative mood, scope prefix when useful (`collector:`, `docs:`).
 
+## GitHub Actions: no checks
+
+**This is by design, decided by the owner in December 2026 for all olsCloud repositories. Do not change it.** Actions run
+the collectors, `publish-shared` and the diagnostics. No workflow runs tests, type checks, linters or any other check, on
+any trigger, also not by hand. Do not add or re-enable one. You run them yourself, on the commit you will push to `main`:
+"Local development" below. The next scheduled run uses what is on `main`, tested or not.
+
 ## Local development
 
 ```bash
@@ -121,7 +128,7 @@ pnpm install
 pnpm typecheck && pnpm lint && pnpm format && pnpm test
 ```
 
-The collector talks to R2 and GGG only in CI; unit tests use in-memory stores
+The collector talks to R2 and GGG only in Actions; unit tests use in-memory stores
 and recorded fixtures, so the suite runs offline. Runtime secrets are read from
 the environment (never committed) — see `.github/workflows/snapshot.yml` for the
 full list. At minimum the collector needs the `R2_*` object-store credentials

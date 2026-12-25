@@ -75,7 +75,7 @@ export async function loadSources<T extends SourceFiles>(
     const url = urlOf(game, path);
     const file = await web.get(url);
     if (!file) throw new Error(`${url}: HTTP 404`);
-    if (!isSameFile(file.etag, etags[name])) {
+    if (!isSameFile(file.etag, etags[name]!)) {
       throw new Error(
         `${url} changed while the sources were read. The next run takes the new ones`,
       );
