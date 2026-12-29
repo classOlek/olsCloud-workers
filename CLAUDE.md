@@ -79,6 +79,9 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   not, the old one stays. After a change in `collector/engine/`, raise `BUILDER_VERSION`. By hand:
   `pnpm --filter @pou/collector run price-engine-build <EE2 checkout> <folder with the site's items.json and stats.json> <output.cjs>`,
   after the install command for EE2 in the workflow.
+- A queued check can bring a finished `search` in place of a text. It runs as it is, without EE2. With a `target`
+  (`{ base, row }`) its price also goes into `poe2/base-prices/<league>/<base>.json` (`base-prices.ts`). Only this worker
+  writes there, and a check without a price never removes the last one.
 - `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
 
 **Settings and health (the admin panel).** Settings resolve in this order, later wins:

@@ -26,7 +26,12 @@ export interface QueuedCheck {
   source: Source | null;
   league: string;
   name: string;
+  /** Empty when the check has a search. */
   text: string;
+  /** Made by the consumer. Then there is no item to read. */
+  search?: EngineSearch;
+  /** The row of a price list that gets the price too. */
+  target?: { base: string; row: string };
 }
 
 export interface CheckOutcome {
@@ -40,7 +45,7 @@ export interface CheckOutcome {
   price: Price | null;
 }
 
-export type CheckResult = QueuedCheck & CheckOutcome & { checkedAt: string };
+export type CheckResult = Omit<QueuedCheck, 'search'> & CheckOutcome & { checkedAt: string };
 
 export const queuedTime = (id: string): number => 9_999_999_999_999 - Number(ID.exec(id)![1]);
 
@@ -80,7 +85,13 @@ export class CheckQueue {
       league: cut(textOr('', stored['league']), 80),
       name: textOr('Unknown item', stored['name']),
       text: textOr('', stored['text']),
+      ...searchOf(stored['search']),
+      ...targetOf(stored['target']),
     };
+  }
+
+  async isWaiting(id: string): Promise<boolean> {
+    return (await this.store.metadata(queueKey(id))) !== undefined;
   }
 
   async hasResult(id: string): Promise<boolean> {
@@ -107,7 +118,7 @@ export class CheckQueue {
       body = JSON.stringify(result);
     }
     const summary = summaryOf(result);
-    if ((await this.store.metadata(queueKey(check.id))) === undefined) return 'canceled';
+    if (!(await this.isWaiting(check.id))) return 'canceled';
     await this.store.put(resultKey(check.id), new TextEncoder().encode(body), { summary });
     return result.status;
   }
@@ -115,6 +126,27 @@ export class CheckQueue {
   remove(id: string): Promise<void> {
     return this.store.delete(queueKey(id));
   }
+}
+
+function searchOf(value: unknown): Pick<QueuedCheck, 'search'> {
+  const { query, filters, unknownMods } = asObject(value);
+  if (typeof query !== 'object' || query === null) return {};
+  const list = (entries: unknown) => (Array.isArray(entries) ? entries : []);
+  return {
+    search: {
+      query: asObject(query),
+      filters: list(filters) as EngineSearch['filters'],
+      unknownMods: list(unknownMods) as string[],
+    },
+  };
+}
+
+/** `base` becomes a part of a key. */
+function targetOf(value: unknown): Pick<QueuedCheck, 'target'> {
+  const { base, row } = asObject(value);
+  return typeof base === 'string' && /^[\w-]{1,64}$/.test(base) && typeof row === 'string'
+    ? { target: { base, row } }
+    : {};
 }
 
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;

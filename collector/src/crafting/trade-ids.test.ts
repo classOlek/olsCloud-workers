@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tradeIdFinder, tradeStatNumber } from './trade-ids.js';
+import { tradeIdFinder, tradeRange, tradeStatNumber } from './trade-ids.js';
 
 const explicit = (entries: [number | string, string][]) => ({
   result: [
@@ -34,6 +34,22 @@ describe('trade stat ids', () => {
     expect(find([{ statIds: ['physical_damage_reduction_rating_+%'], wordings }])).toEqual([
       'explicit.stat_2866361420',
     ]);
+  });
+
+  it('gives the values as the site compares them', () => {
+    const part = (wording: string, min: number, max: number) => ({
+      statIds: [],
+      wordings: [wording],
+      range: { min, max },
+    });
+    const reduced = part('#% reduced Requirements', 30, 35);
+    expect(tradeRange(reduced, '#% increased Requirements')).toEqual([-35, -30]);
+    expect(tradeRange(reduced, '#% reduced Requirements')).toEqual([30, 35]);
+    expect(tradeRange(part('Adds # to # Damage', 28.5, 43), 'Adds # to # Damage')).toEqual([
+      28.5, 43,
+    ]);
+    expect(tradeRange(part('Immune', 1, 1), 'Immune')).toBeNull();
+    expect(tradeRange({ statIds: [], wordings: ['#'], range: null }, '#')).toBeUndefined();
   });
 
   it('falls back to any wording of the text, and leaves out what the site lacks', () => {

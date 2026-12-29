@@ -53,6 +53,8 @@ export function tradeIdsFor(label: string, index: Map<string, string>): string[]
 export interface TextPart {
   statIds: readonly string[];
   wordings: readonly string[];
+  /** The values as the first wording has them, the average when it has several numbers. Null when they are not known. */
+  range?: { min: number; max: number } | null;
 }
 
 /**
@@ -63,16 +65,39 @@ export interface TextPart {
 export function tradeIdFinder(
   stats: TradeStats | undefined,
 ): (parts: readonly TextPart[]) => string[] {
+  const find = tradeStatFinder(stats);
+  return (parts) => [...new Set(parts.flatMap((part) => find(part)?.id ?? []))];
+}
+
+/** The same for one part, with the site's text. */
+export function tradeStatFinder(
+  stats: TradeStats | undefined,
+): (part: TextPart) => { id: string; text: string } | undefined {
   const byText = tradeStatIndex(stats);
   const explicit = stats?.result.find(({ id }) => id === 'explicit')?.entries ?? [];
-  const known = new Set(explicit.map(({ id }) => id));
-  const find = ({ statIds, wordings }: TextPart): string | undefined => {
-    const exact = `explicit.stat_${tradeStatNumber(statIds)}`;
-    if (known.has(exact)) return exact;
+  const known = new Map(explicit.map((entry) => [entry.id, entry]));
+  return ({ statIds, wordings }) => {
+    const exact = known.get(`explicit.stat_${tradeStatNumber(statIds)}`);
+    if (exact !== undefined) return exact;
     const wording = wordings.map(normalizeStat).find((candidate) => byText.has(candidate));
-    return wording === undefined ? undefined : byText.get(wording);
+    return wording === undefined ? undefined : known.get(byText.get(wording)!);
   };
-  return (parts) => [...new Set(parts.map(find).filter((id) => id !== undefined))];
+}
+
+/** [lowest, highest] value of a search, or null for a stat that the site has no value for. */
+export type TradeRange = [min: number, max: number] | null;
+
+const TURNED = /\b(reduced|less)\b/i;
+
+/**
+ * What a part's values are in a search. Seen on PoE2's site: it compares the average of "Adds # to #", and
+ * "35% reduced" is -35 where its own text says "increased". Undefined when nobody can say.
+ */
+export function tradeRange(part: TextPart, siteText: string): TradeRange | undefined {
+  if (!siteText.includes('#')) return null;
+  if (!part.range) return undefined;
+  const { min, max } = part.range;
+  return TURNED.test(part.wordings[0] ?? '') === TURNED.test(siteText) ? [min, max] : [-max, -min];
 }
 
 /**

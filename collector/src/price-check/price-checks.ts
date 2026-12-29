@@ -1,6 +1,6 @@
 /**
  * Works through the queue of price checks, PoE2 only. For each item, Exiled Exchange 2 makes the search
- * (`engine.ts`), the trade site gets one search and one request for the cheapest listings, and the result
+ * (`engine.ts`), unless the check brought its own. Then the trade site gets one search and one request for the cheapest listings, and the result
  * is stored before the next one begins.
  *
  * This repository's logs are public. Nothing about an item, a league, a price, a listing or a person may
@@ -10,6 +10,7 @@ import { economyPath, type EconomySnapshotFile } from '@classolek/shared';
 import type { ObjectStore } from '../checkpoint/object-store.js';
 import type { Clock } from '../rate-limit/clock.js';
 import type { HttpClient } from '../sources/types.js';
+import { saveBasePrice } from './base-prices.js';
 import { loadEngine, type Engine, type EngineSearch } from './engine.js';
 import { priceOf, ratesOf, type Rates } from './price.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
@@ -40,7 +41,7 @@ export interface PriceChecksSummary {
   stopReason: 'empty' | 'time' | 'limit' | 'refused';
 }
 
-const FAILED = { status: 'failed', search: null, response: null, price: null } as const;
+const FAILED = { status: 'failed', response: null, price: null } as const;
 
 export async function runPriceChecks(
   config: { userAgent: string },
@@ -75,7 +76,10 @@ export async function runPriceChecks(
       const outcome = await outcomeOf(check);
       // The check stays in the queue.
       if (outcome === 'limit') return await summary('limit');
-      const saved = await queue.saveResult(check, new Date(clock.now()).toISOString(), outcome);
+      const checkedAt = new Date(clock.now()).toISOString();
+      // Before the result: a run that dies in between checks again and does not lose the price.
+      if (await queue.isWaiting(id)) await saveBasePrice(store, check, checkedAt, outcome);
+      const saved = await queue.saveResult(check, checkedAt, outcome);
       if (saved !== 'canceled') {
         await queue.remove(id);
         counts[saved] += 1;
@@ -91,24 +95,24 @@ export async function runPriceChecks(
   async function outcomeOf(check: QueuedCheck): Promise<CheckOutcome | 'limit'> {
     // Before the engine is needed, so that checks also expire while there is none.
     if (clock.now() - queuedTime(check.id) > EXPIRES_MILLIS) {
-      return { ...FAILED, error: 'expired', engine: null };
+      return { ...FAILED, error: 'expired', engine: null, search: check.search ?? null };
     }
-    engine ??= await (deps.loadEngine ?? loadEngine)(store);
-    return work(check, engine, await ratesFor(check.league));
+    // One with its own search does not need the engine, and must not fail without it.
+    if (check.search === undefined) engine ??= await (deps.loadEngine ?? loadEngine)(store);
+    return work(check, await ratesFor(check.league));
   }
 
   /** Whatever goes wrong here would go wrong again in the next run, so it is a result. */
-  async function work(
-    check: QueuedCheck,
-    { version, read }: Engine,
-    known: Rates,
-  ): Promise<CheckOutcome | 'limit'> {
-    let search: EngineSearch | null = null;
+  async function work(check: QueuedCheck, known: Rates): Promise<CheckOutcome | 'limit'> {
+    let search: EngineSearch | null = check.search ?? null;
+    const version = search === null ? engine!.version : null;
     const failed = (error: string): CheckOutcome => ({ ...FAILED, error, engine: version, search });
     try {
-      const answer = await read(check.text, check.league);
-      if (!answer.ok) return failed(answer.error);
-      search = answer.search;
+      if (search === null) {
+        const answer = await engine!.read(check.text, check.league);
+        if (!answer.ok) return failed(answer.error);
+        search = answer.search;
+      }
       const found = await site.search(search.query, check.league);
       const listings = await site.listings(found);
       const price = priceOf(listings, known);

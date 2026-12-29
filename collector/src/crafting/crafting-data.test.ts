@@ -254,15 +254,29 @@ describe('PoE2 crafting data', () => {
       tags: ['life'],
       tradeStatIds: ['explicit.life'],
       tiers: [
-        { name: 'Hale', min: 10, max: 19, ilvl: 1, internalName: 'Life1' },
-        { name: 'Healthy', min: 20, max: 29, ilvl: 10, internalName: 'Life2' },
+        {
+          name: 'Hale',
+          min: 10,
+          max: 19,
+          ilvl: 1,
+          internalName: 'Life1',
+          tradeRanges: [[10, 19]],
+        },
+        {
+          name: 'Healthy',
+          min: 20,
+          max: 29,
+          ilvl: 10,
+          internalName: 'Life2',
+          tradeRanges: [[20, 29]],
+        },
       ],
     });
     // As the player reads it. The trade site lists only the "increased" wording.
     expect(reduced).toMatchObject({
       label: '#% reduced Reservation',
       tradeStatIds: ['explicit.reservation'],
-      tiers: [{ min: 10, max: 20 }],
+      tiers: [{ min: 10, max: 20, tradeRanges: [[-20, -10]] }],
     });
   });
 

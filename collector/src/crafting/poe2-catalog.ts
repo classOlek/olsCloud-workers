@@ -8,7 +8,13 @@ import { modTypeOf, POE2_MAX_STATS, statIdOf, visibleStats } from './mod-identit
 import type { RepoeBaseItems, RepoeMods, RepoeModsByBase, RepoeTranslation } from './repoe.js';
 import { Poe2StatText } from './stat-text.js';
 import { ordinal, ordinalIgnoreCase, slug } from './text.js';
-import { tradeIdFinder, type TextPart, type TradeStats } from './trade-ids.js';
+import {
+  tradeRange,
+  tradeStatFinder,
+  type TextPart,
+  type TradeRange,
+  type TradeStats,
+} from './trade-ids.js';
 
 export interface Poe2Tier {
   name: string;
@@ -17,6 +23,8 @@ export interface Poe2Tier {
   max: number;
   ilvl: number;
   internalName: string;
+  /** What a search of the trade site has to ask for, one per `tradeStatIds`. Left out when it is not known. */
+  tradeRanges?: TradeRange[];
 }
 
 export interface Poe2Line {
@@ -216,10 +224,10 @@ export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
       }
     }
   }
-  const findTradeIds = tradeIdFinder(input.tradeStats);
+  const findStat = tradeStatFinder(input.tradeStats);
   return [...bases.values()]
     .sort((a, b) => a.rank - b.rank || ordinalIgnoreCase(a.label, b.label))
-    .map((base) => finishBase(base, findTradeIds));
+    .map((base) => finishBase(base, findStat));
 }
 
 function textsByClass(
@@ -297,15 +305,15 @@ function addTier(
   });
 }
 
-type FindTradeIds = ReturnType<typeof tradeIdFinder>;
+type FindStat = ReturnType<typeof tradeStatFinder>;
 
-function finishBase(base: BaseBuild, findTradeIds: FindTradeIds): Poe2Base {
+function finishBase(base: BaseBuild, findStat: FindStat): Poe2Base {
   const pools: Poe2Base['pools'] = {};
   for (const name of new Set(Object.values(POOLS))) {
     const lines = base.pools.get(name);
     if (!lines) continue;
     pools[name] = [...lines.values()]
-      .map((line) => finishLine(line, findTradeIds))
+      .map((line) => finishLine(line, findStat))
       .sort((a, b) => ordinalIgnoreCase(a.label, b.label));
   }
   return {
@@ -317,13 +325,32 @@ function finishBase(base: BaseBuild, findTradeIds: FindTradeIds): Poe2Base {
   };
 }
 
-function finishLine(line: LineBuild, findTradeIds: FindTradeIds): Poe2Line {
+/** The same ids for every tier of a line, or a tier gets no ranges. */
+function rangesOf(
+  parts: readonly TextPart[],
+  ids: readonly string[],
+  findStat: FindStat,
+): { tradeRanges?: TradeRange[] } {
+  const found = parts.flatMap((part) => {
+    const stat = findStat(part);
+    return stat === undefined ? [] : [{ id: stat.id, range: tradeRange(part, stat.text) }];
+  });
+  const tradeRanges = found.flatMap(({ range }) => (range === undefined ? [] : [range]));
+  const fits =
+    ids.length > 0 &&
+    tradeRanges.length === ids.length &&
+    found.length === ids.length &&
+    found.every(({ id }, i) => id === ids[i]);
+  return fits ? { tradeRanges } : {};
+}
+
+function finishLine(line: LineBuild, findStat: FindStat): Poe2Line {
   const tiers = [...line.tiers.values()].sort(
     (a, b) => a.ilvl - b.ilvl || a.min - b.min || a.max - b.max,
   );
   // The worst tier may read "an additional bolt", the best one "# additional bolts".
   const { label, parts } = tiers.at(-1)!;
-  const ids = findTradeIds(parts);
+  const ids = [...new Set(parts.flatMap((part) => findStat(part)?.id ?? []))];
   return {
     statId: line.statId,
     label,
@@ -331,12 +358,13 @@ function finishLine(line: LineBuild, findTradeIds: FindTradeIds): Poe2Line {
     group: line.group,
     tags: [...line.tags].sort(ordinal),
     ...(ids.length > 0 ? { tradeStatIds: ids } : {}),
-    tiers: tiers.map(({ name, min, max, ilvl, internalName }) => ({
+    tiers: tiers.map(({ name, min, max, ilvl, internalName, parts: own }) => ({
       name,
       min,
       max,
       ilvl,
       internalName,
+      ...rangesOf(own, ids, findStat),
     })),
   };
 }
