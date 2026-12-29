@@ -37,7 +37,9 @@ export interface CheckOutcome {
   engine: string | null;
   search: EngineSearch | null;
   response: { searchId: string; total: number; listings: object[] } | null;
-  /** What the listings say. */
+  /** The cheapest listing, as its seller asks. */
+  minimum: Amount | null;
+  /** What the sellers agree on. */
   price: Price | null;
   /** What poe.ninja says about an item of this name. */
   estimate: Amount | null;
@@ -123,13 +125,19 @@ export class CheckQueue {
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;
 
-const NOTHING = { search: null, response: null, price: null, estimate: null } as const;
+const NOTHING = {
+  search: null,
+  response: null,
+  minimum: null,
+  price: null,
+  estimate: null,
+} as const;
 
 /**
  * What a list shows of the result, so that nobody has to read each object for it. R2 takes 2 KB of
  * metadata, ASCII only.
  */
-function summaryOf({ source, response, price, estimate, ...result }: CheckResult): string {
+function summaryOf({ source, response, minimum, price, estimate, ...result }: CheckResult): string {
   const summary = {
     n: cut(result.name, 100),
     l: cut(result.league, 60),
@@ -144,6 +152,7 @@ function summaryOf({ source, response, price, estimate, ...result }: CheckResult
       ? { p: [price.amount, cut(price.currency, 30), price.sellers, price.agreed ? 1 : 0] }
       : {}),
     ...(estimate ? { g: [estimate.amount, cut(estimate.currency, 30)] } : {}),
+    ...(minimum ? { m: [minimum.amount, cut(minimum.currency, 30)] } : {}),
   };
   const encode = () => encodeURIComponent(JSON.stringify(summary));
   // The least important text gets shorter first.

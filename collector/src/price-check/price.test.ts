@@ -1,6 +1,6 @@
 import type { EconomySnapshotFile } from '@classolek/shared';
 import { describe, expect, it } from 'vitest';
-import { priceOf, ratesOf, type Rates } from './price.js';
+import { minimumOf, priceOf, ratesOf, type Rates } from './price.js';
 
 /** 1 divine = 40 chaos = 200 exalted. */
 const RATES: Rates = new Map([
@@ -132,5 +132,27 @@ describe('priceOf', () => {
       agreed: false,
     });
     expect(priceOf([], NONE)).toBeNull();
+  });
+});
+
+describe('minimumOf', () => {
+  it('is the cheapest listing in the words of its seller, also when the price skips it', () => {
+    // 90 exalted are less than half a divine orb.
+    const listings = [...all('divine', 0.5, 0.5, 0.5), listing(90, 'exalted')];
+    expect(minimumOf(listings, RATES)).toEqual({ amount: 90, currency: 'exalted' });
+    expect(minimumOf([listing(1.5), listing(2)], RATES)).toEqual({
+      amount: 1.5,
+      currency: 'divine',
+    });
+  });
+
+  it('leaves out what has no value', () => {
+    const listings = [listing(1, 'unknown-orb'), {}, listing(0), listing(3, 'chaos')];
+    expect(minimumOf(listings, RATES)).toEqual({ amount: 3, currency: 'chaos' });
+    expect(minimumOf(listings.slice(0, 3), RATES)).toBeNull();
+    // Without rates, only the most frequent currency has one.
+    const mixed = [listing(1), ...all('exalted', 5, 4)];
+    expect(minimumOf(mixed, NONE)).toEqual({ amount: 4, currency: 'exalted' });
+    expect(minimumOf([], NONE)).toBeNull();
   });
 });
