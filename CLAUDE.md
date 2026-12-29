@@ -54,13 +54,16 @@ consumers rely on the format, so it changes only together with them. Below `plan
   the previous version stay. All versions share the images in `icons/art/`.
 - A run is skipped when no source and no input changed. After a change of the code that changes the output, raise
   `BUILDER_VERSION`, or the next run is skipped too.
-- It refuses to publish less than 80 % of the current bases, lines or tiers. If the game really shrank, delete
+- It refuses to publish less than 80 % of the current bases, lines or tiers, for PoE2 also of the lines of each pool. If the game really shrank, delete
   `catalogs/current.json` and run again.
 - The consumers find a mod on an item by its `statId`, so `statId` must stay what they build. The rule for the names is in
   `stat-name.ts`; the game's own mod table wins over it. After a change to the PoE1 tree, run
   `scripts/check-poe1-parity.ts <reference folder>`: it must say "the same bytes".
 - PoE2's game files have no spawn weights, only required levels. Never publish anything in `catalogs/` that looks like a weight.
   Estimates have one place, `mod-weights/`, and always say `estimated`.
+- PoE2's pool `Desecrated` has the mods that only bones add. Which items get them follows from the mods' spawn tags. Their trade ids are the
+  site's `desecrated` ones. Mods that only essences or alloys add are in no pool: nothing in RePoE's export says which item gets which. We
+  know it only from Craft of Exile, so it is in `mod-weights/`. Do not copy it into `catalogs/`.
 - The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
   item classes: a class that is missing there is left out.
 

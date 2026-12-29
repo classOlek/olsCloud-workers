@@ -230,7 +230,7 @@ describe('PoE2 crafting data', () => {
   it('publishes an index and a file per base, without weights', async () => {
     const { run, file } = await setup('poe2');
     const summary = await run();
-    expect(summary.counts).toMatchObject({ groups: 1, bases: 1, modLines: 3, tiers: 4 });
+    expect(summary.counts).toMatchObject({ groups: 1, bases: 1, modLines: 4, tiers: 5 });
     const index = await file<Poe2Index>('catalogs', 'index.json');
     const key = 'body-armours-body-armour-str';
     const label = 'Body Armour (STR)';
@@ -240,7 +240,9 @@ describe('PoE2 crafting data', () => {
       groups: [
         {
           name: 'Body Armours',
-          bases: [{ key, label, baseNames: ['Plate Vest'], pools: ['Base', 'Corrupted'] }],
+          bases: [
+            { key, label, baseNames: ['Plate Vest'], pools: ['Base', 'Corrupted', 'Desecrated'] },
+          ],
         },
       ],
     });
@@ -278,6 +280,51 @@ describe('PoE2 crafting data', () => {
       tradeStatIds: ['explicit.reservation'],
       tiers: [{ min: 10, max: 20, tradeRanges: [[-20, -10]] }],
     });
+  });
+
+  it('gives an item the mods of bones that its tags let on it', async () => {
+    const { run, file } = await setup('poe2');
+    await run();
+    const key = 'body-armours-body-armour-str';
+    const { pools } = await file<Poe2Base>('catalogs', `bases/${key}.json`);
+    expect(pools['Desecrated']).toEqual([
+      {
+        // The same as for the mod that rolls: the consumer shows them as one.
+        statId: 'Prefix|BaseMaximumLife',
+        label: '+# to maximum Life',
+        modType: 'Prefix',
+        group: 'LifeOfBones',
+        tags: ['unveiled_mod'],
+        tradeStatIds: ['desecrated.life'],
+        tiers: [
+          {
+            name: "Lord's",
+            min: 30,
+            max: 39,
+            ilvl: 65,
+            internalName: 'Bone1',
+            tradeRanges: [[30, 39]],
+          },
+        ],
+      },
+    ]);
+    // The sources do not say which items an essence's mod is for.
+    expect(JSON.stringify(pools)).not.toContain('EssenceLife1');
+  });
+
+  it('refuses to lose a whole pool, but not to get one', async () => {
+    const { run, web, pointer } = await setup('poe2');
+    const without = (mods: Record<string, { domain: string }>): object =>
+      Object.fromEntries(Object.entries(mods).filter(([, { domain }]) => domain !== 'desecrated'));
+    let all = {};
+    web.edit('mods.json', (mods: Record<string, { domain: string }>) => without((all = mods)));
+    await run();
+    web.edit('mods.json', () => all);
+    expect((await run()).changed).toBe(true);
+    const before = await pointer('catalogs');
+    web.edit('mods.json', () => without(all as never));
+    await expect(run()).rejects.toThrow(/only 0 mod lines in the pool Desecrated/);
+    expect(await pointer('catalogs')).toEqual(before);
   });
 
   it('works without the trade lists', async () => {

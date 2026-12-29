@@ -1,4 +1,4 @@
-/** Finds the trade site's explicit stat ids for a mod line, by its text. */
+/** Finds the trade site's stat ids for a mod line, by its text. */
 
 /** `trade_stats.json`: the trade site's answer to `/api/trade/data/stats`. */
 export interface TradeStats {
@@ -21,14 +21,20 @@ export const normalizeStat = (text: string): string =>
     .replace(/\s+/g, ' ')
     .replace(/^(socketed gems are supported by .+) support$/, '$1');
 
+/** The site lists a mod once per way in which an item can have it. A bone's mod is not found as an explicit one. */
+export type TradeGroup = 'explicit' | 'desecrated';
+
 /**
- * Only the "explicit" entries: every craftable line is an explicit mod, and the same text can exist
+ * Only the entries of one group: every line that can roll is an explicit mod, and the same text can exist
  * as an implicit or enchant with another id.
  */
-export function tradeStatIndex(stats: TradeStats | undefined): Map<string, string> {
+export function tradeStatIndex(
+  stats: TradeStats | undefined,
+  wanted: TradeGroup = 'explicit',
+): Map<string, string> {
   const index = new Map<string, string>();
   for (const group of stats?.result ?? []) {
-    if (group.id !== 'explicit') continue;
+    if (group.id !== wanted) continue;
     for (const entry of group.entries) {
       const key = normalizeStat(withoutMarkup(entry.text));
       if (key !== '' && !index.has(key)) index.set(key, entry.id);
@@ -72,12 +78,13 @@ export function tradeIdFinder(
 /** The same for one part, with the site's text. */
 export function tradeStatFinder(
   stats: TradeStats | undefined,
+  group: TradeGroup = 'explicit',
 ): (part: TextPart) => { id: string; text: string } | undefined {
-  const byText = tradeStatIndex(stats);
-  const explicit = stats?.result.find(({ id }) => id === 'explicit')?.entries ?? [];
-  const known = new Map(explicit.map((entry) => [entry.id, entry]));
+  const byText = tradeStatIndex(stats, group);
+  const entries = stats?.result.find(({ id }) => id === group)?.entries ?? [];
+  const known = new Map(entries.map((entry) => [entry.id, entry]));
   return ({ statIds, wordings }) => {
-    const exact = known.get(`explicit.stat_${tradeStatNumber(statIds)}`);
+    const exact = known.get(`${group}.stat_${tradeStatNumber(statIds)}`);
     if (exact !== undefined) return exact;
     const wording = wordings.map(normalizeStat).find((candidate) => byText.has(candidate));
     return wording === undefined ? undefined : known.get(byText.get(wording)!);

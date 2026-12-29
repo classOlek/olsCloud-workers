@@ -68,6 +68,11 @@ export const TRADE_STATS = JSON.stringify({
         { id: 'explicit.fork', text: 'Socketed Gems are Supported by Level # Fork' },
       ],
     },
+    {
+      id: 'desecrated',
+      label: 'Desecrated',
+      entries: [{ id: 'desecrated.life', text: '# to maximum Life' }],
+    },
   ],
 });
 
@@ -98,6 +103,39 @@ const BASE_ITEMS = {
   ClusterLarge: {
     ...item('Jewel', 'Large Cluster Jewel', 'Art/2DItems/Jewels/Cluster.dds'),
     tags: ['expansion_jewel_large'],
+  },
+};
+
+/** PoE2's mods that only bones add. The first entry with a tag of the item decides. */
+const desecrated = (
+  level: number,
+  spawn_weights: { tag: string; weight: number }[],
+  generation = 'prefix',
+): object => ({
+  ...mod("Lord's", generation, level, [['base_maximum_life', 30, 39]]),
+  domain: 'desecrated',
+  type: 'LifeOfBones',
+  implicit_tags: ['unveiled_mod'],
+  spawn_weights,
+});
+const POE2_MODS = {
+  ...MODS,
+  Bone1: desecrated(65, [
+    { tag: 'str_armour', weight: 1 },
+    { tag: 'default', weight: 0 },
+  ]),
+  BoneNotOnStr: desecrated(65, [
+    { tag: 'str_armour', weight: 0 },
+    { tag: 'body_armour', weight: 1 },
+  ]),
+  BoneOther: desecrated(65, [
+    { tag: 'ring', weight: 1 },
+    { tag: 'default', weight: 0 },
+  ]),
+  BoneUnique: desecrated(65, [{ tag: 'str_armour', weight: 1 }], 'unique'),
+  EssenceLife1: {
+    ...mod('Essences', 'prefix', 50, [['base_maximum_life', 90, 99]]),
+    spawn_weights: [{ tag: 'default', weight: 0 }],
   },
 };
 
@@ -160,7 +198,7 @@ const POE1_FILES: Record<keyof typeof POE1_SOURCES, unknown> = {
 };
 
 const POE2_FILES: Record<keyof typeof POE2_SOURCES, unknown> = {
-  mods: MODS,
+  mods: POE2_MODS,
   baseItems: BASE_ITEMS,
   uniques: UNIQUES,
   modsByBase: {

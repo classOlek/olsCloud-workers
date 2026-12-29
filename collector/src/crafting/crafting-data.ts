@@ -49,7 +49,7 @@ import { isSameFile, type Web } from './web.js';
 export const CRAFTING_DATA_WORKER = 'crafting-data';
 
 /** Raise it when a change of this code changes what it builds, or the next run is skipped. */
-const BUILDER_VERSION = 4;
+const BUILDER_VERSION = 5;
 
 /** Less than this share of the current version looks like a broken source, not like a patch. */
 const MIN_SHARE = 0.8;
@@ -72,6 +72,12 @@ interface LineCounts {
   bases: number;
   modLines: number;
   tiers: number;
+}
+
+/** What a build is compared with before it is published. */
+interface PublishedCounts extends LineCounts {
+  /** Lines per pool, PoE2 only: most of a small one could go without the total falling much. */
+  pools: Record<string, number>;
 }
 
 export interface CraftingReport {
@@ -134,6 +140,8 @@ interface Build {
   /** The catalog files for a time of building. The version is made without it. */
   files: (builtAt: string) => Record<string, string>;
   counts: Omit<CraftingReport['counts'], 'icons'>;
+  /** Lines per pool, where that is checked before publishing. */
+  pools: Record<string, number>;
   usedMods: Set<string>;
   steps: CraftingStep[];
   source: { mods: RepoeMods; baseItems: RepoeBaseItems; uniques: RepoeUniques };
@@ -173,7 +181,11 @@ export async function buildCraftingData(
       ? await buildPoe1(deps, etags, inputs, gameMods.dump, now)
       : await buildPoe2(deps, etags, inputs, gameMods.dump, now);
   const catalogsNow = await inStep('mods', async () => {
-    refuseShrunken(build.counts, await currentCounts(game, store, catalogs, log), game);
+    refuseShrunken(
+      { ...build.counts, pools: build.pools },
+      await currentCounts(game, store, catalogs, log),
+      game,
+    );
     return publishIfNew('catalogs', catalogs, build.files, now, deps);
   });
 
@@ -428,6 +440,7 @@ async function buildPoe1(
   return {
     source,
     usedMods,
+    pools: {},
     counts: { ...counts, groups: tree.meta.groups.length },
     files: (builtAt) => ({
       'mod_tree.json': JSON.stringify({ ...tree, meta: { ...tree.meta, builtAt } }),
@@ -524,6 +537,7 @@ async function buildPoe2(
   return {
     source,
     usedMods,
+    pools: linesPerPool(bases),
     counts: { ...counts, groups: poe2Index(bases, '').groups.length },
     files: (builtAt) => ({
       'index.json': JSON.stringify(poe2Index(bases, builtAt)),
@@ -542,6 +556,14 @@ async function buildPoe2(
       },
     ],
   };
+}
+
+function linesPerPool(bases: readonly Poe2Base[]): Record<string, number> {
+  const pools: Record<string, number> = {};
+  for (const [name, lines] of bases.flatMap((base) => Object.entries(base.pools))) {
+    pools[name] = (pools[name] ?? 0) + lines.length;
+  }
+  return pools;
 }
 
 const baseFile = (key: string): string => `bases/${key}.json`;
@@ -563,34 +585,45 @@ async function currentCounts(
   store: ObjectStore,
   current: Pointer | undefined,
   log: (message: string) => void,
-): Promise<LineCounts | undefined> {
+): Promise<PublishedCounts | undefined> {
   if (!current) return undefined;
   const read = <T>(file: string): Promise<T | undefined> =>
     getJson<T>(store, versionKey('catalogs', current.version, file));
   if (game === 'poe1') {
     const tree = await read<ModTree>('mod_tree.json');
-    if (tree) return countLines(basesOfTree(tree));
+    if (tree) return { ...countLines(basesOfTree(tree)), pools: {} };
   } else {
     const index = await read<Poe2Index>('index.json');
     const keys = index?.groups.flatMap(({ bases }) => bases.map(({ key }) => key)) ?? [];
-    const bases = await Promise.all(keys.map((key) => read<Poe2Base>(baseFile(key))));
-    if (index) return countLines(bases.filter((base) => base !== undefined));
+    const found = await Promise.all(keys.map((key) => read<Poe2Base>(baseFile(key))));
+    const bases = found.filter((base) => base !== undefined);
+    if (index) return { ...countLines(bases), pools: linesPerPool(bases) };
   }
   log(`version ${current.version} has no files to compare with`);
   return undefined;
 }
 
-function refuseShrunken(next: LineCounts, current: LineCounts | undefined, game: GameId): void {
+function refuseShrunken(
+  next: PublishedCounts,
+  current: PublishedCounts | undefined,
+  game: GameId,
+): void {
   if (!current) return;
-  for (const [what, label] of [
-    ['bases', 'bases'],
-    ['modLines', 'mod lines'],
-    ['tiers', 'tiers'],
-  ] as const) {
-    if (next[what] >= current[what] * MIN_SHARE) continue;
+  const checks: [label: string, next: number, current: number][] = [
+    ['bases', next.bases, current.bases],
+    ...Object.entries(current.pools).map(([pool, lines]): [string, number, number] => [
+      `mod lines in the pool ${pool}`,
+      next.pools[pool] ?? 0,
+      lines,
+    ]),
+    ['mod lines', next.modLines, current.modLines],
+    ['tiers', next.tiers, current.tiers],
+  ];
+  for (const [label, now, before] of checks) {
+    if (now >= before * MIN_SHARE) continue;
     const pointer = `${game === 'poe2' ? 'poe2/' : ''}${PLANNER_PREFIX}catalogs/current.json`;
     throw new Error(
-      `only ${count(next[what])} ${label}, the current version has ${count(current[what])}. ` +
+      `only ${count(now)} ${label}, the current version has ${count(before)}. ` +
         `If that is right, delete ${pointer} in R2 and run again`,
     );
   }

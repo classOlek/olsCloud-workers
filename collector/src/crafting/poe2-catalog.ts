@@ -5,7 +5,13 @@
  */
 import type { GameMods } from './game-mods.js';
 import { modTypeOf, POE2_MAX_STATS, statIdOf, visibleStats } from './mod-identity.js';
-import type { RepoeBaseItems, RepoeMods, RepoeModsByBase, RepoeTranslation } from './repoe.js';
+import type {
+  RepoeBaseItems,
+  RepoeMod,
+  RepoeMods,
+  RepoeModsByBase,
+  RepoeTranslation,
+} from './repoe.js';
 import { Poe2StatText } from './stat-text.js';
 import { ordinal, ordinalIgnoreCase, slug } from './text.js';
 import {
@@ -175,6 +181,13 @@ const CLASSES: Record<string, CraftableClass> = {
 };
 
 const POOLS: Record<string, string> = { prefix: 'Base', suffix: 'Base', corrupted: 'Corrupted' };
+/**
+ * What only bones add. `mods_by_base` leaves these out, but their spawn tags say which items can get them. Mods that
+ * only an essence or alloy adds have no such tags, and nothing in RePoE says which item gets which. So they are
+ * in no pool.
+ */
+const DESECRATED = 'Desecrated';
+const POOL_NAMES = [...new Set(Object.values(POOLS)), DESECRATED];
 
 interface LineBuild {
   statId: string | null;
@@ -198,7 +211,10 @@ interface BaseBuild {
 export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
   const bases = new Map<string, BaseBuild>();
   const texts = textsByClass(input.translations);
-  for (const { itemClass, label, items, mods } of craftableBases(input)) {
+  const desecrated = Object.entries(input.mods).filter(
+    ([, mod]) => mod.domain === 'desecrated' && ['prefix', 'suffix'].includes(mod.generation_type),
+  );
+  for (const { itemClass, label, tags, items, mods } of craftableBases(input)) {
     const base = openBase(bases, itemClass, label);
     for (const { name } of items) base.baseNames.add(name);
     for (const [pool, groups] of Object.entries(mods)) {
@@ -210,12 +226,23 @@ export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
         }
       }
     }
+    for (const [internalName, mod] of desecrated) {
+      if (!canSpawn(mod, tags)) continue;
+      // `mods_by_base` groups by the type too.
+      addTier(base, DESECRATED, mod.type, internalName, input, texts(itemClass));
+    }
   }
-  const findStat = tradeStatFinder(input.tradeStats);
+  const explicit = tradeStatFinder(input.tradeStats);
+  const ofBones = tradeStatFinder(input.tradeStats, 'desecrated');
+  const findStat = (pool: string): FindStat => (pool === DESECRATED ? ofBones : explicit);
   return [...bases.values()]
     .sort((a, b) => a.rank - b.rank || ordinalIgnoreCase(a.label, b.label))
     .map((base) => finishBase(base, findStat));
 }
+
+/** The first entry whose tag the item has decides. */
+const canSpawn = ({ spawn_weights }: RepoeMod, tags: readonly string[]): boolean =>
+  (spawn_weights.find(({ tag }) => tags.includes(tag))?.weight ?? 0) > 0;
 
 interface BaseItem {
   /** Metadata key. */
@@ -230,6 +257,7 @@ function* craftableBases({
 }: Pick<Poe2CatalogInput, 'modsByBase' | 'baseItems'>): Generator<{
   itemClass: string;
   label: string;
+  tags: string[];
   items: BaseItem[];
   mods: RepoeModsByBase[string][string]['mods'];
 }> {
@@ -244,7 +272,7 @@ function* craftableBases({
       // Placeholders such as "Energy Blade". Jewels carry the tag although they drop.
       if (tags.includes('not_for_sale') && itemClass !== 'Jewel') continue;
       for (const [label, own] of baseLabels(CLASSES[itemClass]!, tags, items)) {
-        yield { itemClass, label, items: own, mods };
+        yield { itemClass, label, tags, items: own, mods };
       }
     }
   }
@@ -341,13 +369,13 @@ function addTier(
 
 type FindStat = ReturnType<typeof tradeStatFinder>;
 
-function finishBase(base: BaseBuild, findStat: FindStat): Poe2Base {
+function finishBase(base: BaseBuild, findStat: (pool: string) => FindStat): Poe2Base {
   const pools: Poe2Base['pools'] = {};
-  for (const name of new Set(Object.values(POOLS))) {
+  for (const name of POOL_NAMES) {
     const lines = base.pools.get(name);
     if (!lines) continue;
     pools[name] = [...lines.values()]
-      .map((line) => finishLine(line, findStat))
+      .map((line) => finishLine(line, findStat(name)))
       .sort((a, b) => ordinalIgnoreCase(a.label, b.label));
   }
   return {
