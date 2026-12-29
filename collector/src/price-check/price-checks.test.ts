@@ -50,7 +50,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
   const clock = new FakeClock(NOW);
   const requests: (HttpRequest & { at: number })[] = [];
   const logs: string[] = [];
-  let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH });
+  let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH, ninja: null });
   let loaded = 0;
   let engineThere = true;
   let onRequest = (): unknown => undefined;
@@ -147,7 +147,8 @@ describe('runPriceChecks', () => {
       engine: '1.0.104',
       search: SEARCH,
       response: { searchId: 'abc', total: 57, listings: [LISTINGS.result[0], LISTINGS.result[2]] },
-      price: { amount: 4, currency: 'exalted', sellers: 2 },
+      price: { amount: 4, currency: 'exalted', sellers: 2, agreed: false },
+      estimate: null,
     });
     expect(await t.summary(id)).toEqual({
       n: 'Secret Name',
@@ -158,21 +159,41 @@ describe('runPriceChecks', () => {
       st: 'done',
       c: '2026-12-29T12:00:00.000Z',
       t: 57,
-      p: [4, 'exalted', 2],
+      p: [4, 'exalted', 2, 0],
     });
     expect(t.dispose).toHaveBeenCalledOnce();
   });
 
-  it('values the listings with the published rates of the league', async () => {
-    const t = setup(json(FOUND), json(LISTINGS));
+  it('values the listings with the published rates of the league, and adds an estimate', async () => {
+    const t = setup(json(FOUND), json(LISTINGS), json({}, {}, 400));
+    t.engineSays({
+      ok: true,
+      search: SEARCH,
+      ninja: { ns: 'UNIQUE', name: 'Secret Bow', variant: 'Bow' },
+    });
+    const core = { primary: 'divine', rates: { exalted: 2 } };
     await putJson(t.store, 'economy/Secret%20League.json', {
       categories: {
-        exchange: { Currency: { core: { primary: 'divine', rates: { exalted: 2 } } } },
+        exchange: { Currency: { core } },
+        stashItem: {
+          UniqueWeapons: {
+            core,
+            lines: [{ name: 'Secret Bow', baseType: 'Bow', primaryValue: 7.01 }],
+          },
+        },
       },
     });
+    await t.queue(idAt(2));
     await t.queue(idAt(1));
     await t.run();
-    expect((await t.result(idAt(1)))!.price).toEqual({ amount: 2, currency: 'divine', sellers: 2 });
+    const estimate = { amount: 7, currency: 'divine' };
+    expect(await t.result(idAt(2))).toMatchObject({
+      price: { amount: 2, currency: 'divine', sellers: 2, agreed: false },
+      estimate,
+    });
+    expect(await t.summary(idAt(2))).toMatchObject({ p: [2, 'divine', 2, 0], g: [7, 'divine'] });
+    // It does not need the trade site.
+    expect(await t.result(idAt(1))).toMatchObject({ status: 'failed', price: null, estimate });
   });
 
   it('takes the oldest first, loads the engine once and stops at an empty queue', async () => {
@@ -245,7 +266,7 @@ describe('runPriceChecks', () => {
   it('stores a failed result when the outcome cannot be written', async () => {
     const unwritable = { min: 1n } as unknown as EngineSearch['filters'][number];
     const t = setup(json(FOUND), json(LISTINGS), json(FOUND), json(LISTINGS));
-    t.engineSays({ ok: true, search: { ...SEARCH, filters: [unwritable] } });
+    t.engineSays({ ok: true, search: { ...SEARCH, filters: [unwritable] }, ninja: null });
     await t.queue(idAt(2));
     await t.queue(idAt(1));
     expect(await t.run()).toEqual({ done: 0, failed: 2, waiting: 0, stopReason: 'empty' });

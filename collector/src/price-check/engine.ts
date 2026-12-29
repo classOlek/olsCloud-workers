@@ -47,7 +47,22 @@ export interface EngineSearch {
   unknownMods: string[];
 }
 
-export type EngineAnswer = { ok: true; search: EngineSearch } | { ok: false; error: string };
+/** An entry of poe.ninja, by the names of EE2. */
+export interface NinjaEntry {
+  /** "UNIQUE", "ITEM" or "GEM". */
+  ns: string;
+  name: string;
+  variant: string | null;
+}
+
+export type EngineAnswer =
+  | {
+      ok: true;
+      search: EngineSearch;
+      /** Whose price EE2 shows beside the search. Null when it has none. */
+      ninja: NinjaEntry | null;
+    }
+  | { ok: false; error: string };
 
 export interface Engine {
   version: string;
@@ -124,10 +139,18 @@ function toAnswer(output: string): EngineAnswer | undefined {
       query !== null &&
       Array.isArray(filters) &&
       Array.isArray(unknownMods);
-    return usable ? { ok: true, search: { query, filters, unknownMods } } : undefined;
+    if (!usable) return undefined;
+    return { ok: true, search: { query, filters, unknownMods }, ninja: toNinjaEntry(answer.ninja) };
   } catch {
     return undefined;
   }
+}
+
+/** Null for one that is not usable: the search does not depend on it. */
+function toNinjaEntry(value: unknown): NinjaEntry | null {
+  const { ns, name, variant = null } = (value ?? {}) as Record<string, unknown>;
+  if (typeof ns !== 'string' || typeof name !== 'string') return null;
+  return variant === null || typeof variant === 'string' ? { ns, name, variant } : null;
 }
 
 const isDeeperThan = (levels: number, value: unknown): boolean =>

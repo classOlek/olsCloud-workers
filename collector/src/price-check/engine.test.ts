@@ -31,8 +31,27 @@ describe('runEngine', () => {
     };
     expect(
       await run('answer({ ok: true, search: { query: input, filters: [], unknownMods: [] } })'),
-    ).toEqual({ ok: true, search });
+    ).toEqual({ ok: true, search, ninja: null });
     expect(await run('answer({ ok: false, error: "no" })')).toEqual({ ok: false, error: 'no' });
+  });
+
+  it('takes the entry of poe.ninja only when it is one', async () => {
+    const ninjaOf = async (value: unknown) => {
+      const answer = await run(
+        `answer({ ok: true, search: { query: {}, filters: [], unknownMods: [] }, ninja: ${JSON.stringify(value)} })`,
+      );
+      return answer.ok ? answer.ninja : answer;
+    };
+    const entry = { ns: 'UNIQUE', name: 'N', variant: 'V' };
+    expect(await ninjaOf({ ...entry, more: 1 })).toEqual(entry);
+    expect(await ninjaOf({ ns: 'ITEM', name: 'N' })).toEqual({
+      ns: 'ITEM',
+      name: 'N',
+      variant: null,
+    });
+    for (const value of ['N', null, [], { ns: 'ITEM' }, { ...entry, variant: 1 }]) {
+      expect(await ninjaOf(value)).toBeNull();
+    }
   });
 
   it('gives it no environment, no files, no programs and, from Node 25 on, no network', async () => {

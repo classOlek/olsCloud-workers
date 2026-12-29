@@ -79,6 +79,8 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   not, the old one stays. After a change in `collector/engine/`, raise `BUILDER_VERSION`. By hand:
   `pnpm --filter @pou/collector run price-engine-build <EE2 checkout> <folder with the site's items.json and stats.json> <output.cjs>`,
   after the install command for EE2 in the workflow.
+- The price comes from the listings only (`price.ts`): the cheapest price that at least three sellers agree on within 25 %,
+  else a rough median. The estimate (`estimate.ts`) is poe.ninja's for the name of the item, and has no part in it.
 - `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
 
 **Settings and health (the admin panel).** Settings resolve in this order, later wins:

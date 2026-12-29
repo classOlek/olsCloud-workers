@@ -1,24 +1,33 @@
 /**
- * From the listings of a search to one price. The consumer has the same rule for its other prices, so
- * both must give the same numbers.
+ * From the listings of a search to one price. One or two of the cheapest are often underpriced, or bait,
+ * so the cheapest price counts only when others ask about the same.
  */
 import type { EconomySnapshotFile } from '@classolek/shared';
 
 /** The trade site's id of a currency, such as "exalted" -> what one is worth in divine orbs. */
 export type Rates = ReadonlyMap<string, number>;
 
-export interface Price {
+export interface Amount {
   amount: number;
   /** The trade site's id. */
   currency: string;
-  /** How many sellers it is made of, five at most. */
-  sellers: number;
 }
 
-/** How many of the cheapest sellers make the price. */
-const CHEAPEST = 5;
+export interface Price extends Amount {
+  /** How many sellers it is the median of. */
+  sellers: number;
+  /** Whether enough of them ask about the same. If not, it is a rough one. */
+  agreed: boolean;
+}
+
+/** How far above the first of them prices are still about the same. */
+const SPREAD = 0.25;
+/** How many ask about the same, at least. */
+const AGREEING = 3;
 /** How far off a rounded price may be. */
 const TOLERANCE = 0.05;
+/** For the error of floating point numbers, so that a price exactly at a limit is within it. */
+const EPSILON = 1e-9;
 /** What a price is written in. */
 const PRICE_CURRENCIES = ['divine', 'chaos', 'exalted'];
 
@@ -91,13 +100,26 @@ interface Offer {
 export function priceOf(listings: readonly object[], rates: Rates): Price | null {
   const offers = listings.flatMap(offerOf);
   if (rates.size > 0) {
-    const { median, sellers } = cheapestSellers(offers, (currency) => rates.get(currency));
-    return median === null ? null : { ...wholePrice(median, rates), sellers };
+    const found = medianOf(cheapestOfEach(offers, (currency) => rates.get(currency)));
+    return found && { ...found, ...wholePrice(found.amount, rates) };
   }
   const currency = mostFrequent(offers.map((offer) => offer.currency));
   if (currency === undefined) return null;
-  const { median, sellers } = cheapestSellers(offers, (id) => (id === currency ? 1 : undefined));
-  return median === null ? null : { amount: median, currency, sellers };
+  const found = medianOf(cheapestOfEach(offers, (id) => (id === currency ? 1 : undefined)));
+  return found && { ...found, currency };
+}
+
+/** Of the cheapest that agree, else of all. The values are sorted. */
+function medianOf(values: readonly number[]): Omit<Price, 'currency'> | null {
+  if (values.length === 0) return null;
+  const agreeing = values
+    .map((first, i) => values.slice(i).filter((value) => value <= first * (1 + SPREAD + EPSILON)))
+    .find((group) => group.length >= AGREEING);
+  const group = agreeing ?? values;
+  // For an odd count both are the one in the middle.
+  const low = group[Math.floor((group.length - 1) / 2)]!;
+  const high = group[Math.floor(group.length / 2)]!;
+  return { amount: (low + high) / 2, sellers: group.length, agreed: agreeing !== undefined };
 }
 
 function offerOf(entry: object): Offer[] {
@@ -114,11 +136,11 @@ function offerOf(entry: object): Offer[] {
   return [{ amount, currency, seller: typeof seller === 'string' ? seller : '' }];
 }
 
-/** The median of the cheapest sellers, each with the cheapest listing. */
-function cheapestSellers(
+/** The value of the cheapest listing of each seller, cheapest first. */
+function cheapestOfEach(
   offers: readonly Offer[],
   rateOf: (currency: string) => number | undefined,
-): { median: number | null; sellers: number } {
+): number[] {
   const valued = offers
     .flatMap(({ amount, currency, seller }) => {
       const rate = rateOf(currency);
@@ -126,7 +148,7 @@ function cheapestSellers(
     })
     .sort((a, b) => a.value - b.value);
   const seen = new Set<string>();
-  const values = valued
+  return valued
     .filter(({ seller }) => {
       // Without a name, nobody can say that two are the same.
       if (seller === '') return true;
@@ -134,26 +156,20 @@ function cheapestSellers(
       seen.add(seller);
       return true;
     })
-    .slice(0, CHEAPEST)
     .map(({ value }) => value);
-  if (values.length === 0) return { median: null, sellers: 0 };
-  // For an odd count both are the one in the middle.
-  const low = values[Math.floor((values.length - 1) / 2)]!;
-  const high = values[Math.floor(values.length / 2)]!;
-  return { median: (low + high) / 2, sellers: values.length };
 }
 
 /** A whole amount in the most valuable orb that is close enough after rounding, else in the least valuable. */
-function wholePrice(divine: number, rates: Rates): { amount: number; currency: string } {
+export function wholePrice(divine: number, rates: Rates): Amount {
   const choices = PRICE_CURRENCIES.flatMap((currency) => {
     const rate = rates.get(currency);
     if (!isPositive(rate)) return [];
     const amount = Math.max(1, Math.round(divine / rate));
     return [{ currency, rate, amount, off: Math.abs(amount * rate - divine) / divine }];
   }).sort((a, b) => b.rate - a.rate);
-  // The small extra is for the error of floating point numbers. Rates always have the divine orb.
+  // Rates always have the divine orb.
   const { amount, currency } =
-    choices.find(({ off }) => off <= TOLERANCE + 1e-9) ?? choices.at(-1)!;
+    choices.find(({ off }) => off <= TOLERANCE + EPSILON) ?? choices.at(-1)!;
   return { amount, currency };
 }
 
