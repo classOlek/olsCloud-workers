@@ -13,7 +13,12 @@ export interface RepoeMod {
   implicit_tags: string[];
   name: string;
   required_level: number;
+  /** The first entry whose tag the item has decides. */
   spawn_weights: { tag: string; weight: number }[];
+  /** An item with this mod has these tags too. */
+  adds_tags: string[];
+  /** Mods of one type are the tiers of one thing. */
+  type: string;
   stats: RepoeStat[];
   /** The mod as the game prints it; null when it prints nothing. */
   text: string | null;
@@ -23,6 +28,8 @@ export type RepoeMods = Record<string, RepoeMod>;
 export interface RepoeBaseItem {
   item_class: string;
   name: string;
+  /** Names of mods. */
+  implicits: string[];
   release_state: string;
   tags: string[];
   visual_identity: { dds_file: string } | null;

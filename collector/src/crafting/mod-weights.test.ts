@@ -221,6 +221,7 @@ describe('mod weights', () => {
     expect(JSON.stringify(stored)).not.toMatch(/"7[1-8]"|\b7[1-8]\b[,\]]/);
     expect(stored.mods['Abyss1']).toEqual({
       type: 'suffix',
+      modType: 'of Ease',
       families: ['Ease', 'Abyss'],
       level: 5,
       tags: ['life'],
@@ -318,6 +319,98 @@ describe('mod weights', () => {
     expect((await run()).changed).toBe(true);
   });
 
+  describe('facts of the game files', () => {
+    type Mods = Record<string, object>;
+    const PREFIXES = 'local_maximum_prefixes_allowed_+';
+    const SUFFIXES = 'local_maximum_suffixes_allowed_+';
+
+    /** Gives one implicit to items, by their id and with a name. */
+    async function withImplicit(stats: object[], items: Record<string, string>) {
+      const env = await setup();
+      env.web.edit('mods.json', (mods: Mods) => ({
+        ...mods,
+        Limit: { ...mods['Life1'], stats },
+      }));
+      env.web.edit('base_items.json', (all: Mods) => ({
+        ...all,
+        ...Object.fromEntries(
+          Object.entries(items).map(([id, name]) => [
+            id,
+            { ...all[id], name, implicits: ['Limit'], release_state: 'released' },
+          ]),
+        ),
+      }));
+      return env;
+    }
+
+    it('has the items that hold another number of prefixes and suffixes', async () => {
+      const stats = [
+        { id: PREFIXES, min: -1, max: -1 },
+        { id: SUFFIXES, min: 2, max: 2 },
+        { id: 'other', min: 1, max: 5 },
+      ];
+      const { run, file } = await withImplicit(stats, { Hidden: 'Odd Vest', RubyJewel: 'Ruby' });
+      await run();
+      const { bases } = await file();
+      const limits = { prefix: -1, suffix: 2 };
+      expect(bases[PLATE_KEY]!.limits).toEqual({ 'Odd Vest': limits });
+      expect(bases[JEWEL_KEY]!.limits).toEqual({ Ruby: limits });
+    });
+
+    it('has none for an item whose limits are normal', async () => {
+      const { run, file } = await withImplicit([{ id: PREFIXES, min: 0, max: 0 }], { Plate: 'P' });
+      await run();
+      expect((await file()).bases[PLATE_KEY]).not.toHaveProperty('limits');
+    });
+
+    it.each([
+      ['a range', { id: PREFIXES, min: 1, max: 2 }, 'Odd Vest', /in an unknown way/],
+      ['another stat', { id: `${PREFIXES}%`, min: 1, max: 1 }, 'Odd Vest', /in an unknown way/],
+      ['one name twice', { id: PREFIXES, min: 1, max: 1 }, 'Plate Vest', /two items of one name/],
+    ])('refuses limits it cannot read: %s', async (_, stat, name, message) => {
+      const { run, pointer } = await withImplicit([stat], { Hidden: name });
+      await expect(run()).rejects.toThrow(message);
+      expect(await pointer()).toBeUndefined();
+    });
+
+    const zero = (tag: string) => ({ tag, weight: 0 });
+    const one = (tag: string) => ({ tag, weight: 1 });
+    async function withTags(spawn_weights: object[]) {
+      const env = await setup();
+      env.web.edit('mods.json', (mods: Mods) => ({
+        ...mods,
+        Life1: { ...mods['Life1'], type: 'LifeType', adds_tags: ['no_ease', 'unused'] },
+        Reservation1: { ...mods['Reservation1'], spawn_weights },
+        // In no pool, so its tag blocks nothing.
+        Fork1: { ...mods['Fork1'], adds_tags: ['no_fork'] },
+      }));
+      return env;
+    }
+
+    it('says which mods keep which others away', async () => {
+      const { run, file } = await withTags([
+        zero('no_ease'),
+        zero('no_fork'),
+        one('armour'),
+        zero('default'),
+      ]);
+      await run();
+      const { mods } = await file();
+      expect(mods['Life1']).toMatchObject({ modType: 'LifeType', addsTags: ['no_ease'] });
+      expect(mods['Life1']).not.toHaveProperty('blockedByTags');
+      expect(mods['Reservation1']!.blockedByTags).toEqual(['no_ease']);
+      expect(mods['Reservation1']).not.toHaveProperty('addsTags');
+    });
+
+    it.each([
+      ['comes after one that allows the mod', [one('armour'), zero('no_ease')]],
+      ['allows the mod', [one('no_ease')]],
+    ])('refuses an added tag that %s', async (_, spawnWeights) => {
+      const { run } = await withTags(spawnWeights);
+      await expect(run()).rejects.toThrow('another effect');
+    });
+  });
+
   it('looks again when only the game files changed, and publishes only a new result', async () => {
     const { run, web, requests, file, store } = await setup();
     const first = await run();
@@ -384,7 +477,7 @@ describe('mod weights', () => {
       Hidden: { ...items['Plate'], name: 'New Vest' },
     }));
     await run();
-    expect((await file()).bases[PLATE_KEY]!.unknownItems).toEqual(['Hidden']);
+    expect((await file()).bases[PLATE_KEY]!.unknownItems).toEqual(['New Vest']);
   });
 });
 

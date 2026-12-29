@@ -19,6 +19,8 @@ const mod = (
   name,
   required_level,
   spawn_weights: [],
+  adds_tags: [],
+  type: name,
   stats: stats.map(([id, min, max]) => ({ id, min, max })),
   text,
 });
@@ -39,6 +41,7 @@ const item = (
   item_class,
   name,
   release_state,
+  implicits: [],
   tags: [],
   visual_identity: { dds_file: art },
 });

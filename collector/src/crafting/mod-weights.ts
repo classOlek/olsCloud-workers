@@ -42,7 +42,7 @@ import { isSameFile, type Web } from './web.js';
 export const MOD_WEIGHTS_WORKER = 'mod-weights';
 
 /** Raise it when a change of this code changes what it builds, or the next run is skipped. */
-const BUILDER_VERSION = 1;
+const BUILDER_VERSION = 2;
 
 const AREA = 'mod-weights';
 const FILE = 'mod-weights.json';
@@ -106,7 +106,7 @@ export interface ModWeights {
   /** Prefixes and suffixes of the catalog per base, and how many have a weight. */
   joined: { pairs: number; known: number };
   rules: typeof RULES;
-  mods: Record<string, { type: ModType; families: string[]; level: number; tags: string[] }>;
+  mods: Record<string, ModFacts>;
   /** By the catalog's key of the base. */
   bases: Record<
     string,
@@ -122,14 +122,34 @@ export interface ModWeights {
         baseItems: string[];
         pools: WeightPools;
       }[];
-      /** Items that the source does not know yet. `pools` may be wrong for them. */
+      /** Names of items that the source does not know yet. `pools` may be wrong for them. */
       unknownItems?: string[];
+      /** By name, the items that hold more or fewer prefixes and suffixes than normal, and by how many. */
+      limits?: Record<string, Limits>;
     }
   >;
   essences: { item: string; name: string; tier: string; outcomes: Outcome[] }[];
   emotions: { item: string; name: string; outcomes: Outcome[] }[];
   omens: { action: string; item: string; name: string }[];
   methods: (Omit<CoeMethod, 'label'> & { name: string })[];
+}
+
+interface Limits {
+  prefix: number;
+  suffix: number;
+}
+
+interface ModFacts {
+  type: ModType;
+  /** The game's type of the mod. Its tiers have it in common. */
+  modType: string;
+  families: string[];
+  level: number;
+  tags: string[];
+  /** Tags that an item gets with this mod. Only those that keep other mods of this file away. */
+  addsTags?: string[];
+  /** The mod cannot roll on an item that got one of these tags from another mod. */
+  blockedByTags?: string[];
 }
 
 /** One of `mods` is added to an item of one of `bases`. */
@@ -376,12 +396,13 @@ function join(
     const items = itemsOf.get(base.key) ?? [];
     const itemsIn = (coeClass: number | undefined): typeof items =>
       items.filter(({ id }) => data.classOfItem.get(id) === coeClass);
+    const limits = limitsOf(items, game);
     const classes = [...new Set(items.map(({ id }) => data.classOfItem.get(id)))].filter(
       (id) => id !== undefined && id !== graspingMail,
     );
     if (classes.length !== 1 && UNKNOWN_GROUPS.includes(base.group)) {
       // Nothing is lost: the catalog knows the mods, and nobody their weights.
-      bases[base.key] = { coeClass: null, pools: poolsOfCatalog(base) };
+      bases[base.key] = { coeClass: null, pools: poolsOfCatalog(base), ...limits };
       log(`${base.key} has ${classes.length} classes at the source: published as unknown`);
       continue;
     }
@@ -392,7 +413,7 @@ function join(
     keysOfClass.set(coeClass, [...(keysOfClass.get(coeClass) ?? []), base.key]);
     const pools = poolsOf(data.classes.get(coeClass)!, foreign, false);
     notInCatalog += alignWithCatalog(pools, base);
-    const entry: ModWeights['bases'][string] = { coeClass, pools };
+    const entry: ModWeights['bases'][string] = { coeClass, pools, ...limits };
 
     const mail = graspingMail === undefined ? [] : itemsIn(graspingMail);
     if (graspingMail !== undefined && mail.length > 0) {
@@ -408,7 +429,9 @@ function join(
     }
     // "[DNT] ..." is not in the game.
     const unknown = itemsIn(undefined).filter(({ name }) => !name.startsWith('[DNT'));
-    if (unknown.length > 0) entry.unknownItems = unknown.map(({ id }) => id).sort();
+    if (unknown.length > 0) {
+      entry.unknownItems = [...new Set(unknown.map(({ name }) => name))].sort();
+    }
     unknownItems += unknown.length;
     bases[base.key] = entry;
   }
@@ -456,6 +479,41 @@ function join(
       name: label ?? (method.item === undefined ? '' : nameOf(method.item)),
     })),
   };
+}
+
+const LIMIT_STATS: Record<string, keyof Limits> = {
+  'local_maximum_prefixes_allowed_+': 'prefix',
+  'local_maximum_suffixes_allowed_+': 'suffix',
+};
+
+/** From the implicits. Anything that cannot be read as one fixed number per name is an error. */
+function limitsOf(
+  items: readonly { id: string; name: string }[],
+  { mods, baseItems }: GameFiles,
+): { limits?: Record<string, Limits> } {
+  const found = new Map<string, Limits>();
+  for (const { id, name } of items) {
+    const limits: Limits = { prefix: 0, suffix: 0 };
+    const stats = baseItems[id]!.implicits.flatMap((implicit) => {
+      if (!mods[implicit]) throw new PublicError('the game files lack the implicit of an item');
+      return mods[implicit].stats;
+    });
+    for (const { id: stat, min, max } of stats) {
+      if (!/(prefix|suffix)es_allowed/.test(stat)) continue;
+      const side = LIMIT_STATS[stat];
+      if (!side || min !== max || !Number.isInteger(min)) {
+        throw new PublicError('an implicit changes the number of mods in an unknown way');
+      }
+      limits[side] += min;
+    }
+    const other = found.get(name);
+    if (other && (other.prefix !== limits.prefix || other.suffix !== limits.suffix)) {
+      throw new PublicError('two items of one name hold different numbers of mods');
+    }
+    found.set(name, limits);
+  }
+  const changed = [...found].filter(([, { prefix, suffix }]) => prefix !== 0 || suffix !== 0);
+  return changed.length > 0 ? { limits: Object.fromEntries(changed) } : {};
 }
 
 /** Undefined when the source does not have it. Its class must hold nothing else, and all of it. */
@@ -559,7 +617,7 @@ function coverageOf(pools: WeightPools, base: Poe2Base): { pairs: number; known:
 const sum = <K extends string>(rows: readonly Record<K, number>[], field: K): number =>
   rows.reduce((total, row) => total + row[field], 0);
 
-/** Every mod that the file names. Level and tags are the game's. */
+/** Every mod that the file names. All but the side is from the game files. */
 function modTable(
   data: CoeData,
   mods: RepoeMods,
@@ -579,18 +637,45 @@ function modTable(
       }
     }
   }
+  const names = [...used].sort();
+  if (names.some((name) => !mods[name])) {
+    throw new PublicError('the catalog is older than the game files: run crafting-data');
+  }
+  const added = new Set(names.flatMap((name) => mods[name]!.adds_tags));
+  const blockers = new Map(names.map((name) => [name, blockingTags(mods[name]!, added)]));
+  const blocking = new Set([...blockers.values()].flat());
   return Object.fromEntries(
-    [...used].sort().map((name) => {
-      const mod = mods[name];
-      if (!mod)
-        throw new PublicError('the catalog is older than the game files: run crafting-data');
-      const type = data.mods.get(name)?.type ?? (mod.generation_type as ModType);
-      return [
-        name,
-        { type, families: mod.groups, level: mod.required_level, tags: mod.implicit_tags },
-      ];
+    names.map((name) => {
+      const mod = mods[name]!;
+      const addsTags = mod.adds_tags.filter((tag) => blocking.has(tag));
+      const blockedByTags = blockers.get(name)!;
+      const facts: ModFacts = {
+        type: data.mods.get(name)?.type ?? (mod.generation_type as ModType),
+        modType: mod.type,
+        families: mod.groups,
+        level: mod.required_level,
+        tags: mod.implicit_tags,
+        ...(addsTags.length > 0 ? { addsTags } : {}),
+        ...(blockedByTags.length > 0 ? { blockedByTags } : {}),
+      };
+      return [name, facts];
     }),
   );
+}
+
+/**
+ * The tags among `added` that keep the mod away. So far they all come before every tag that lets it roll, so this
+ * is a fact of the mod. Otherwise it would depend on the base, and the file could not say it.
+ */
+function blockingTags({ spawn_weights }: RepoeMods[string], added: ReadonlySet<string>): string[] {
+  const allowed = spawn_weights.findIndex(({ weight }) => weight > 0);
+  if (allowed === -1) return [];
+  const relevant = spawn_weights.filter(({ tag }) => added.has(tag));
+  const blocking = spawn_weights.slice(0, allowed).filter(({ tag }) => added.has(tag));
+  if (relevant.length !== blocking.length) {
+    throw new PublicError('a tag that a mod adds has another effect than to block mods');
+  }
+  return blocking.map(({ tag }) => tag);
 }
 
 // ---- Checks --------------------------------------------------------------------------------------

@@ -74,6 +74,8 @@ file, `poe2/planner/mod-weights/<version>/mod-weights.json`, and `current.json`;
   Its mod ids change with every patch, so never store them.
 - **An unknown weight has no number** (`known: false`, or the list `unknown`). CoE puts 1 or 1000 there, and that must not look like a weight.
 - Grasping Mail rolls other mods with other weights than its base. It is in `variants` with `supported: false`: a consumer must refuse it.
+- From the game files it has what the odds depend on besides the weights: `limits` of a base (items that hold more or fewer prefixes or
+  suffixes than normal, as a difference), and of a mod `modType`, `addsTags` and `blockedByTags` (which mods keep which others away).
 - It refuses to publish when less than 98 % of the equipment's mods have a weight or all of a base have the same, when families differ from the game files, at an unknown kind
   of mod or a weight by tag, and against the current version when over 25 % of the weights changed or over 20 % of something is gone.
   If only the last two are true and right, start the workflow again with `accept_changes`.
