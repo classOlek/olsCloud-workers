@@ -13,7 +13,7 @@
   "maxTransformAttempts": 3,
   "treeUrl": "https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/{version}/tree.json",
   "retentionBudgetBytes": 9000000000,
-  "archiveEnabled": true,
+  "archiveEnabled": false,
   "archiveMaxPerRun": 10,
   "leagues": {
     "Conquerors of Wraeclast": "1_0"

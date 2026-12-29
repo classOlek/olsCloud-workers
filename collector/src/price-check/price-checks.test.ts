@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getJson, MemoryObjectStore, putJson } from '../checkpoint/object-store.js';
 import { FakeClock } from '../rate-limit/clock.js';
 import type { HttpRequest, HttpResponse } from '../sources/types.js';
-import type { EngineAnswer } from './engine.js';
+import type { EngineAnswer, EngineSearch } from './engine.js';
 import { runPriceChecks } from './price-checks.js';
 import { PublicError, withPublicErrors } from './public-error.js';
 import type { CheckResult } from './queue.js';
@@ -52,6 +52,8 @@ function setup(...answers: (HttpResponse | Error)[]) {
   const logs: string[] = [];
   let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH });
   let loaded = 0;
+  let engineThere = true;
+  let onRequest = (): unknown => undefined;
   const dispose = vi.fn(async () => {});
   return {
     store,
@@ -60,22 +62,21 @@ function setup(...answers: (HttpResponse | Error)[]) {
     logs,
     dispose,
     loaded: () => loaded,
+    noEngine: () => (engineThere = false),
+    during: (action: () => unknown) => (onRequest = action),
     engineSays: (answer: EngineAnswer) => (read = async () => answer),
     queue: async (id: string, change: object = {}) => {
       const check = {
         id,
         queuedAt: '2026-12-29T11:00:00.000Z',
         by: 'secret@example.com',
-        source: { kind: 'web' },
+        source: { kind: 'web', agentName: 'Secret PC' },
         league: 'Secret League',
         name: 'Secret Name',
         text: 'Secret text',
         ...change,
       };
-      const summary = { n: check.name, l: check.league, q: check.queuedAt, s: 'web', x: 'kept' };
-      await putJson(store, queueKey(id), check, false, {
-        summary: encodeURIComponent(JSON.stringify({ ...summary, st: 'queued' })),
-      });
+      await putJson(store, queueKey(id), check);
     },
     result: (id: string) => getJson<CheckResult>(store, resultKey(id)),
     summary: async (id: string) =>
@@ -88,6 +89,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
           store,
           http: async (request) => {
             requests.push({ ...request, at: (clock.now() - NOW) / 1000 });
+            await onRequest();
             const answer = answers[requests.length - 1];
             if (answer === undefined) throw new Error('unexpected request');
             if (answer instanceof Error) throw answer;
@@ -95,6 +97,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
           },
           log: (message) => logs.push(message),
           loadEngine: async () => {
+            if (!engineThere) throw new PublicError('no price engine');
             loaded += 1;
             return { version: '1.0.104', read: () => read(), dispose };
           },
@@ -134,7 +137,7 @@ describe('runPriceChecks', () => {
       id,
       queuedAt: '2026-12-29T11:00:00.000Z',
       by: 'secret@example.com',
-      source: { kind: 'web' },
+      source: { kind: 'web', agentName: 'Secret PC' },
       league: 'Secret League',
       name: 'Secret Name',
       text: 'Secret text',
@@ -151,7 +154,7 @@ describe('runPriceChecks', () => {
       l: 'Secret League',
       q: '2026-12-29T11:00:00.000Z',
       s: 'web',
-      x: 'kept',
+      a: 'Secret PC',
       st: 'done',
       c: '2026-12-29T12:00:00.000Z',
       t: 57,
@@ -219,18 +222,73 @@ describe('runPriceChecks', () => {
     expect(await t.summary(idAt(5))).toMatchObject({ n: 'Unknown item', st: 'failed' });
   });
 
+  it('expires a check without an engine', async () => {
+    const t = setup();
+    t.noEngine();
+    await t.queue(idAt(24 * 60 + 1));
+    expect(await t.run()).toMatchObject({ failed: 1, waiting: 0 });
+    expect(await t.result(idAt(24 * 60 + 1))).toMatchObject({ error: 'expired', engine: null });
+    // This one can wait for an engine.
+    await t.queue(idAt(1));
+    await expect(t.run()).rejects.toThrow('no price engine');
+    expect(t.store.keys()).toContain(queueKey(idAt(1)));
+  });
+
+  it('stores nothing for a check that is taken back while it is worked on', async () => {
+    const t = setup(json(FOUND), json(LISTINGS));
+    await t.queue(idAt(1));
+    t.during(() => t.store.delete(queueKey(idAt(1))));
+    expect(await t.run()).toEqual({ done: 0, failed: 0, waiting: 0, stopReason: 'empty' });
+    expect(t.store.keys()).toEqual([]);
+  });
+
+  it('stores a failed result when the outcome cannot be written', async () => {
+    const unwritable = { min: 1n } as unknown as EngineSearch['filters'][number];
+    const t = setup(json(FOUND), json(LISTINGS), json(FOUND), json(LISTINGS));
+    t.engineSays({ ok: true, search: { ...SEARCH, filters: [unwritable] } });
+    await t.queue(idAt(2));
+    await t.queue(idAt(1));
+    expect(await t.run()).toEqual({ done: 0, failed: 2, waiting: 0, stopReason: 'empty' });
+    expect(await t.result(idAt(2))).toMatchObject({
+      name: 'Secret Name',
+      status: 'failed',
+      error: expect.stringContaining('BigInt'),
+      search: null,
+      response: null,
+    });
+    expect(await t.summary(idAt(2))).toMatchObject({ st: 'failed' });
+  });
+
+  it('ends the run when the storage fails, and keeps the check', async () => {
+    const t = setup(json(FOUND), json(LISTINGS));
+    await t.queue(idAt(1));
+    t.store.put = () => Promise.reject(new Error('down'));
+    await expect(t.run()).rejects.toThrow('down');
+    expect(t.store.keys()).toEqual([queueKey(idAt(1))]);
+  });
+
   describe('limits', () => {
     it('goes on without a pause until a window is used up, then waits for that window', async () => {
-      const t = setup(
-        json(FOUND, limits('4:10:0,4:60:0')),
-        json(LISTINGS, limits('5:10:0,5:60:0')),
-      );
+      const t = setup(json(FOUND, limits('5:10:0,5:60:0')), json(LISTINGS));
       await t.queue(idAt(2));
       await t.queue(idAt(1), { league: 'next' });
       await t.run();
       expect(t.requests.map(({ at }) => at).slice(0, 3)).toEqual([0, 0, 10]);
       // The first result did not wait.
       expect((await t.result(idAt(2)))!.checkedAt).toBe('2026-12-29T12:00:00.000Z');
+    });
+
+    it('does not wait for listings when only the searches are used up', async () => {
+      const t = setup(json(FOUND, limits('5:10:0,15:60:0')), json(LISTINGS), json(FOUND));
+      await t.queue(idAt(1));
+      await t.run();
+      expect(t.requests.map(({ at }) => at)).toEqual([0, 0]);
+
+      // Longer than a run, and the search that was answered still counts.
+      const long = setup(json(FOUND, { 'retry-after': '3600' }), json(LISTINGS));
+      await long.queue(idAt(2));
+      await long.queue(idAt(1));
+      expect(await long.run()).toEqual({ done: 1, failed: 0, waiting: 1, stopReason: 'limit' });
     });
 
     it('waits after a 429 and asks again', async () => {

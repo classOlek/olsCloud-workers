@@ -60,7 +60,7 @@ export interface ModTree {
     source: string;
     builtAt: string;
     groups: string[];
-    dpbRows: number;
+    gameRows: number;
     baseCount: number;
     clusterBases: number;
     modLines: number;
@@ -290,7 +290,7 @@ export function buildPoe1Tree(input: Poe1TreeInput, builtAt: string): ModTree {
       source: input.source,
       builtAt,
       groups: names,
-      dpbRows: input.gameMods?.mods.size ?? 0,
+      gameRows: input.gameMods?.mods.size ?? 0,
       baseCount: names.reduce((sum, name) => sum + tree[name]!.bases.length, 0),
       clusterBases,
       modLines: lines.created,

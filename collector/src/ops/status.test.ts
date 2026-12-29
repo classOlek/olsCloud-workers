@@ -154,7 +154,7 @@ describe('the other statuses', () => {
       requestCount: 1,
       leagues: [{ league: 'A', categoriesFetched: 1, failures: [], written: true }],
     });
-    expect(logs).toEqual(['status/poe1/economy.json not written: R2 down']);
+    expect(logs).toEqual(['status/poe1/economy.json not written: unexpected Error']);
   });
 });
 

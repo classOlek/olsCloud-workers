@@ -1,6 +1,7 @@
 /**
  * The PoE2 trade site, without a login. Limits are not predicted: we ask without a pause until an answer
- * tells us to wait, and then wait that long before the next request.
+ * tells us to wait, and then wait that long before the next request of that kind. The site counts
+ * searches and requests for listings apart.
  *
  * What it logs is public: the status and the rate limit headers of an answer, never a URL (it names the
  * league) or a body.
@@ -23,6 +24,8 @@ const DEFAULT_WAIT_MILLIS = 60_000;
 /** The site's own limit for one request. */
 const MAX_LISTINGS = 10;
 
+type Kind = 'search' | 'fetch';
+
 /** The site did not do what we asked. The message is for the result, not for a log. */
 export class TradeSiteError extends Error {}
 /** 401 or 403. We do not work around it. */
@@ -44,8 +47,8 @@ export interface SearchAnswer {
 }
 
 export class TradeSite {
-  /** No request before this time. */
-  private waitUntil = 0;
+  /** No request of a kind before its time. */
+  private readonly waitUntil: Record<Kind, number> = { search: 0, fetch: 0 };
 
   constructor(
     private readonly config: { userAgent: string; deadline: number },
@@ -75,14 +78,14 @@ export class TradeSite {
   }
 
   /** The parsed body of a good answer. */
-  private async ask(name: string, path: string, body?: string): Promise<unknown> {
+  private async ask(kind: Kind, path: string, body?: string): Promise<unknown> {
     let tries = 0;
     for (;;) {
-      await this.awaitTurn();
+      await this.awaitTurn(kind);
       const response = await this.request(path, body);
-      this.deps.log(`${name}: ${response ? describe(response) : 'no answer'}`);
+      this.deps.log(`${kind}: ${response ? describe(response) : 'no answer'}`);
       const status = response?.status ?? 0;
-      if (response) this.noteWait(response);
+      if (response) this.noteWait(kind, response);
       if (status === 429) continue;
       if (status === 401 || status === 403) {
         throw new RefusedError(`The trade site refused the request (${status})`);
@@ -120,7 +123,7 @@ export class TradeSite {
     }
   }
 
-  private noteWait({ status, headers }: HttpResponse): void {
+  private noteWait(kind: Kind, { status, headers }: HttpResponse): void {
     const now = this.deps.clock.now();
     const rules = parseRateLimitRules(headers);
     const wait = Math.max(
@@ -128,15 +131,16 @@ export class TradeSite {
       activeRestrictionSec(rules) * 1000,
       usedUpPeriodSec(rules) * 1000,
     );
-    this.waitUntil = now + (wait === 0 && status === 429 ? DEFAULT_WAIT_MILLIS : wait);
+    this.waitUntil[kind] = now + (wait === 0 && status === 429 ? DEFAULT_WAIT_MILLIS : wait);
   }
 
-  private async awaitTurn(): Promise<void> {
+  private async awaitTurn(kind: Kind): Promise<void> {
     const { clock, log } = this.deps;
-    const wait = this.waitUntil - clock.now();
+    const until = this.waitUntil[kind];
+    const wait = until - clock.now();
     if (wait <= 0) return;
     const seconds = Math.ceil(wait / 1000);
-    if (this.waitUntil > this.config.deadline) {
+    if (until > this.config.deadline) {
       log(`the site wants ${seconds} s of waiting, longer than this run may last`);
       throw new WaitTooLongError();
     }

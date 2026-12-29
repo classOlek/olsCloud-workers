@@ -2,7 +2,7 @@
  * The queue and the results of price checks in the bucket. The consumer fills the queue and reads the
  * results. An id is `9999999999999 - time in ms` and random hex digits, so a listing has the newest first.
  */
-import { listKeys, putJson, type ObjectStore } from '../checkpoint/object-store.js';
+import { listKeys, type ObjectStore } from '../checkpoint/object-store.js';
 import type { EngineSearch } from './engine.js';
 import type { Price } from './price.js';
 
@@ -12,10 +12,18 @@ const ID = /^(\d{13})-[0-9a-f]{8}$/;
 const MAX_SUMMARY_BYTES = 1_800;
 const MAX_ERROR_LENGTH = 200;
 
-/** The part of a queued check that this worker needs. The rest goes into the result as it is. */
+/** Who queued a check. We only pass it on. */
+interface Source {
+  kind: string;
+  agentId?: string;
+  agentName?: string;
+}
+
 export interface QueuedCheck {
   id: string;
   queuedAt: string;
+  by: string | null;
+  source: Source | null;
   league: string;
   name: string;
   text: string;
@@ -53,22 +61,25 @@ export class CheckQueue {
   async read(id: string): Promise<QueuedCheck | undefined> {
     const bytes = await this.store.get(queueKey(id));
     if (!bytes) return undefined;
-    let stored: Partial<QueuedCheck> = {};
-    try {
-      const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-      if (typeof parsed === 'object' && parsed !== null) stored = parsed;
-    } catch {
-      // Then it fails like an item that cannot be read, and does not stay in the queue for ever.
-    }
-    const string = (value: unknown, otherwise: string) =>
-      typeof value === 'string' ? value : otherwise;
+    const stored = parseObject(new TextDecoder().decode(bytes));
+    const { kind, agentId, agentName } = asObject(stored['source']);
+    // Only what we know, as what it should be, so that the result can always be stored.
     return {
-      ...stored,
       id,
-      queuedAt: string(stored.queuedAt, new Date(queuedTime(id)).toISOString()),
-      league: string(stored.league, ''),
-      name: string(stored.name, 'Unknown item'),
-      text: string(stored.text, ''),
+      queuedAt: textOr(new Date(queuedTime(id)).toISOString(), stored['queuedAt']),
+      by: textOr(null, stored['by']),
+      source:
+        typeof kind === 'string'
+          ? {
+              kind,
+              ...(typeof agentId === 'string' ? { agentId } : {}),
+              ...(typeof agentName === 'string' ? { agentName } : {}),
+            }
+          : null,
+      // A part of keys and URLs.
+      league: cut(textOr('', stored['league']), 80),
+      name: textOr('Unknown item', stored['name']),
+      text: textOr('', stored['text']),
     };
   }
 
@@ -76,11 +87,29 @@ export class CheckQueue {
     return (await this.store.metadata(resultKey(id))) !== undefined;
   }
 
-  async saveResult(result: CheckResult): Promise<void> {
-    const queued = await this.store.metadata(queueKey(result.id));
-    await putJson(this.store, resultKey(result.id), result, false, {
-      summary: summaryOf(result, queued?.['summary']),
-    });
+  /**
+   * Stores nothing for a check that was taken back meanwhile. An outcome that cannot be written becomes a
+   * failed one, or the same check would stop every run.
+   */
+  async saveResult(
+    check: QueuedCheck,
+    checkedAt: string,
+    outcome: CheckOutcome,
+  ): Promise<CheckOutcome['status'] | 'canceled'> {
+    let result: CheckResult = { ...check, checkedAt, ...outcome };
+    let body: string;
+    try {
+      body = JSON.stringify(result);
+    } catch (err) {
+      const error = `The result could not be written: ${err instanceof Error ? err.message : String(err)}`;
+      const { engine } = outcome;
+      result = { ...check, checkedAt, status: 'failed', error, engine, ...NOTHING };
+      body = JSON.stringify(result);
+    }
+    const summary = summaryOf(result);
+    if ((await this.store.metadata(queueKey(check.id))) === undefined) return 'canceled';
+    await this.store.put(resultKey(check.id), new TextEncoder().encode(body), { summary });
+    return result.status;
   }
 
   remove(id: string): Promise<void> {
@@ -91,42 +120,49 @@ export class CheckQueue {
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;
 
+const NOTHING = { search: null, response: null, price: null } as const;
+
 /**
- * What a list shows of the result, so that nobody has to read each object for it: the summary the check
- * was queued with, and what came of it. R2 takes 2 KB of metadata, ASCII only.
+ * What a list shows of the result, so that nobody has to read each object for it. R2 takes 2 KB of
+ * metadata, ASCII only.
  */
-function summaryOf(result: CheckResult, queued: string | undefined): string {
-  const { response, price } = result;
-  const encode = (error: string) =>
-    encodeURIComponent(
-      JSON.stringify({
-        ...(readSummary(queued) ?? {
-          n: cut(result.name, 100),
-          l: cut(result.league, 60),
-          q: result.queuedAt.slice(0, 30),
-        }),
-        c: result.checkedAt,
-        st: result.status,
-        ...(error === '' ? {} : { e: error }),
-        ...(response ? { t: response.total } : {}),
-        ...(price ? { p: [price.amount, price.currency, price.sellers] } : {}),
-      }),
-    );
-  let error = cut(result.error ?? '', MAX_ERROR_LENGTH);
-  while (error !== '' && encode(error).length > MAX_SUMMARY_BYTES) {
-    error = cut(error, [...error].length - 10);
+function summaryOf({ source, response, price, ...result }: CheckResult): string {
+  const summary = {
+    n: cut(result.name, 100),
+    l: cut(result.league, 60),
+    q: cut(result.queuedAt, 30),
+    ...(source ? { s: cut(source.kind, 20) } : {}),
+    ...(source?.agentName === undefined ? {} : { a: cut(source.agentName, 60) }),
+    c: result.checkedAt,
+    st: result.status,
+    ...(result.error === null ? {} : { e: cut(result.error, MAX_ERROR_LENGTH) }),
+    ...(response ? { t: response.total } : {}),
+    ...(price ? { p: [price.amount, cut(price.currency, 30), price.sellers] } : {}),
+  };
+  const encode = () => encodeURIComponent(JSON.stringify(summary));
+  // The least important text gets shorter first.
+  for (const key of ['e', 'n', 'a', 'l'] as const) {
+    while (summary[key] && encode().length > MAX_SUMMARY_BYTES) {
+      summary[key] = cut(summary[key], [...summary[key]].length - 10);
+    }
   }
-  return encode(error);
+  return encode();
 }
 
-function readSummary(encoded: string | undefined): object | undefined {
+function parseObject(json: string): Record<string, unknown> {
   try {
-    const summary: unknown = JSON.parse(decodeURIComponent(encoded ?? ''));
-    return typeof summary === 'object' && summary !== null ? summary : undefined;
+    return asObject(JSON.parse(json));
   } catch {
-    return undefined;
+    // Then it fails like an item that cannot be read, and does not stay in the queue for ever.
+    return {};
   }
 }
+
+const asObject = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+
+const textOr = <T>(otherwise: T, value: unknown): string | T =>
+  typeof value === 'string' ? value : otherwise;
 
 /** Never leaves half of a character, which could not be encoded. */
 const cut = (text: string, length: number): string =>

@@ -7,10 +7,10 @@
  * get into one, and no error message that could hold it: the reason of a failure is in the result.
  */
 import { economyPath, type EconomySnapshotFile } from '@classolek/shared';
-import { getJson, type ObjectStore } from '../checkpoint/object-store.js';
+import type { ObjectStore } from '../checkpoint/object-store.js';
 import type { Clock } from '../rate-limit/clock.js';
 import type { HttpClient } from '../sources/types.js';
-import { loadEngine, type Engine } from './engine.js';
+import { loadEngine, type Engine, type EngineSearch } from './engine.js';
 import { priceOf, ratesOf, type Rates } from './price.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
 import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
@@ -72,54 +72,70 @@ export async function runPriceChecks(
         continue;
       }
 
-      engine ??= await (deps.loadEngine ?? loadEngine)(store);
-      const outcome = await work(check, engine);
+      const outcome = await outcomeOf(check);
       // The check stays in the queue.
       if (outcome === 'limit') return await summary('limit');
-      await queue.saveResult({
-        ...check,
-        checkedAt: new Date(clock.now()).toISOString(),
-        ...outcome,
-      });
-      await queue.remove(id);
-      counts[outcome.status] += 1;
-      log(`${id}: ${outcome.status}`);
+      const saved = await queue.saveResult(check, new Date(clock.now()).toISOString(), outcome);
+      if (saved !== 'canceled') {
+        await queue.remove(id);
+        counts[saved] += 1;
+      }
+      log(`${id}: ${saved}`);
       if (refused) return await summary('refused');
     }
   } finally {
     await engine?.dispose();
   }
 
+  /** Throws only what is wrong for every check: no engine, or no storage. */
+  async function outcomeOf(check: QueuedCheck): Promise<CheckOutcome | 'limit'> {
+    // Before the engine is needed, so that checks also expire while there is none.
+    if (clock.now() - queuedTime(check.id) > EXPIRES_MILLIS) {
+      return { ...FAILED, error: 'expired', engine: null };
+    }
+    engine ??= await (deps.loadEngine ?? loadEngine)(store);
+    return work(check, engine, await ratesFor(check.league));
+  }
+
+  /** Whatever goes wrong here would go wrong again in the next run, so it is a result. */
   async function work(
     check: QueuedCheck,
     { version, read }: Engine,
+    known: Rates,
   ): Promise<CheckOutcome | 'limit'> {
-    const failed = (error: string): CheckOutcome => ({ ...FAILED, error, engine: version });
-    if (clock.now() - queuedTime(check.id) > EXPIRES_MILLIS) return failed('expired');
-    const answer = await read(check.text, check.league);
-    if (!answer.ok) return failed(answer.error);
-    const { search } = answer;
+    let search: EngineSearch | null = null;
+    const failed = (error: string): CheckOutcome => ({ ...FAILED, error, engine: version, search });
     try {
+      const answer = await read(check.text, check.league);
+      if (!answer.ok) return failed(answer.error);
+      search = answer.search;
       const found = await site.search(search.query, check.league);
       const listings = await site.listings(found);
-      const price = priceOf(listings, await ratesFor(check.league));
+      const price = priceOf(listings, known);
       const response = { searchId: found.searchId, total: found.total, listings };
       return { status: 'done', error: null, engine: version, search, response, price };
     } catch (err) {
       if (err instanceof WaitTooLongError) return 'limit';
       refused = err instanceof RefusedError;
-      return { ...failed(err instanceof Error ? err.message : String(err)), search };
+      return failed(err instanceof Error ? err.message : String(err));
     }
   }
 
-  /** Empty for a league without published prices. */
+  /** Empty for a league without published prices that can be read. */
   async function ratesFor(league: string): Promise<Rates> {
     let known = rates.get(league);
     if (!known) {
-      const file = await getJson<EconomySnapshotFile>(store, economyPath(league));
-      known = file ? ratesOf(file) : new Map<string, number>();
+      known = parseRates(await store.get(economyPath(league)));
       rates.set(league, known);
     }
     return known;
+  }
+}
+
+function parseRates(bytes: Uint8Array | undefined): Rates {
+  try {
+    return ratesOf(JSON.parse(new TextDecoder().decode(bytes)) as EconomySnapshotFile);
+  } catch {
+    return new Map();
   }
 }

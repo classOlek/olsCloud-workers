@@ -63,6 +63,8 @@ describe('runEngine', () => {
     expect(await run('process.stdout.write("hello")')).toEqual(UNUSABLE);
     expect(await run('answer({ ok: true, search: { query: null } })')).toEqual(UNUSABLE);
     expect(await run('answer(null)')).toEqual(UNUSABLE);
+    const deep = `'{"ok":true,"search":{"query":' + '['.repeat(4e5) + ']'.repeat(4e5) + ',"filters":[],"unknownMods":[]}}'`;
+    expect(await run(`process.stdout.write(${deep}, () => process.exit(0))`)).toEqual(UNUSABLE);
   });
 });
 

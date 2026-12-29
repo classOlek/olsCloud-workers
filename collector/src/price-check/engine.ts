@@ -57,6 +57,8 @@ export interface Engine {
 
 const TIME_LIMIT_MILLIS = 20_000;
 const MAX_ANSWER_BYTES = 1024 * 1024;
+/** A search has about ten levels. One that is far deeper could not be written as JSON again. */
+const MAX_ANSWER_DEPTH = 50;
 
 export const sha256Of = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex');
@@ -114,6 +116,7 @@ export async function runEngine(
 function toAnswer(output: string): EngineAnswer | undefined {
   try {
     const answer = JSON.parse(output) as EngineAnswer;
+    if (isDeeperThan(MAX_ANSWER_DEPTH, answer)) return undefined;
     if (!answer.ok) return typeof answer.error === 'string' ? answer : undefined;
     const { query, filters, unknownMods } = answer.search;
     const usable =
@@ -126,3 +129,8 @@ function toAnswer(output: string): EngineAnswer | undefined {
     return undefined;
   }
 }
+
+const isDeeperThan = (levels: number, value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (levels === 0 || Object.values(value).some((entry) => isDeeperThan(levels - 1, entry)));

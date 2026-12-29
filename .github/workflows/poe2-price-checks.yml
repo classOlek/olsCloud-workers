@@ -41,6 +41,8 @@ jobs:
 
       - name: Work through the queue
         env:
+          # Or the engine could open the debugger of the processes that have the secrets, by a signal.
+          NODE_OPTIONS: --disable-sigusr1
           COLLECTOR_GAME: poe2
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

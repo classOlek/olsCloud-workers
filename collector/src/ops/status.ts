@@ -30,6 +30,7 @@ import {
 } from '../crafting/crafting-data.js';
 import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
 import { PRICE_ENGINE_WORKER } from '../price-check/engine-release.js';
+import { publicReason } from '../price-check/public-error.js';
 import { PRICE_CHECKS_WORKER, type PriceChecksSummary } from '../price-check/price-checks.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
@@ -68,7 +69,8 @@ async function write(
     if (body === undefined) return;
     await putJson(ctx.store, key, { at, runId: ctx.runId, ...body }, true);
   } catch (err) {
-    ctx.log(`${key} not written: ${err instanceof Error ? err.message : String(err)}`);
+    // Logs are public, and the message of a failed connection names the storage account.
+    ctx.log(`${key} not written: ${publicReason(err)}`);
   }
 }
 
