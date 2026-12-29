@@ -84,8 +84,11 @@ const isGraspingMail = (name: string): boolean => name.endsWith('Grasping Mail')
 /**
  * The version of the site's code that `RULES` and the tables in coe-data.ts were last compared with. Until it is
  * the site's current one, every run says so. Raise `BUILDER_VERSION` too when a rule changed.
+ *
+ * One known difference, deliberately not followed: since 1798579884 the site also offers desecrated mods on items below
+ * item level 65. Nothing in the game's text confirms it, and nothing in this file depends on it.
  */
-export const RULES_CODE_VERSION = '1798551273';
+export const RULES_CODE_VERSION = '1798579884';
 
 /** The rules that are in the site's code and not in its data. */
 const RULES = {
