@@ -1,7 +1,6 @@
 /**
- * The mod table a running bot read from the game: `inputs/game-mods.json.gz`, stored by the
- * dashboard. It is optional, may be older than the last patch, and comes from outside, so every
- * field is checked before it is used.
+ * The game's own mod table: `inputs/game-mods.json.gz`, stored by the consumer. It is optional, may
+ * be older than the last patch, and comes from outside, so every field is checked before it is used.
  */
 import { gunzipSync } from 'node:zlib';
 import type { GameId } from '@classolek/shared';
@@ -18,14 +17,14 @@ export interface GameMod {
 }
 
 export interface GameMods {
-  /** Stat id -> name in the bot's enum. */
+  /** Stat id -> name in the game's enum. */
   statIds: Map<string, string>;
   mods: Map<string, GameMod>;
 }
 
 const MAX_BYTES = 256 * 1024 * 1024;
 
-/** Throws when anything is not as section 4 of the dashboard's `planner-data.md` says. */
+/** Throws when anything does not have the agreed format. */
 export function parseGameMods(gzip: Uint8Array, game: GameId): GameMods {
   const text = gunzipSync(gzip, { maxOutputLength: MAX_BYTES }).toString('utf8');
   const doc = JSON.parse(text) as Record<string, unknown> | null;

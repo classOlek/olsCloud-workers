@@ -1,5 +1,5 @@
 /**
- * The trade site's own lists of filters and stats, stored as it sent them for the dashboard's trade
+ * The trade site's own lists of filters and stats, stored as it sent them for the web app's trade
  * query badge. PoE2 only: pathofexile.com answers GitHub's runners with 403, which we respect.
  *
  * Two requests per run, one after the other, and never a retry. Any refusal or bad answer throws

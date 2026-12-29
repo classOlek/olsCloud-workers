@@ -1,9 +1,9 @@
 name: Publish shared
 
 # Publishes the @classolek/shared contract package to GitHub Packages. The web
-# reader (olsCloud-dashboard) consumes it from there instead of keeping a
-# hand-synced copy. Publish is manual (or via a `shared-v*` tag) so a schema
-# change and its version bump are always deliberate.
+# reader consumes it from there instead of keeping a hand-synced copy. Publish
+# is manual (or via a `shared-v*` tag) so a schema change and its version bump
+# are always deliberate.
 #
 # Versioning: bump `shared/package.json` "version" (pair a breaking data-shape
 # change with a SCHEMA_VERSION bump), commit, then run this workflow — or push a

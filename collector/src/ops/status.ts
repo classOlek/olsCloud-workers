@@ -1,6 +1,6 @@
 /**
- * What each background worker last achieved, for the dashboard's admin panel and for the stale
- * alerts in olsCloud-cron. Both judge a worker by the age of `at`.
+ * What each background worker last achieved, for the admin panel and for the stale
+ * alerts of the external scheduler. Both judge a worker by the age of `at`.
  *
  * `at` moves only when a run produced something. A run that ended green but did nothing (the
  * collect cooldown, a wave in which every slot was rate limited) leaves it alone, so a worker that

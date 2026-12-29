@@ -60,7 +60,7 @@ env:
   # Hard rule #1: identifiable User-Agent with a contact address. The
   # collector throws without it (intended) — a misconfigured run fails loudly.
   COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
-  # Settings are edited in the dashboard's admin panel, which overrides everything here.
+  # Settings are edited in the admin panel, which overrides everything here.
   # These repository Actions variables only apply to settings the panel has never saved; below them
   # comes config/collector.json. Full order: collector/src/ops/panel-config.ts.
   COLLECTOR_LEAGUE: ${{ vars.COLLECTOR_LEAGUE }}

@@ -1,7 +1,7 @@
 name: POE2 REFRESH leagues
 
 # refresh-leagues.yml for PoE2: poe.ninja's PoE2 league index into the same
-# Supabase table, as realm `poe2`. Dispatched hourly by olsCloud-cron.
+# Supabase table, as realm `poe2`. Dispatched hourly by the external scheduler.
 on:
   workflow_dispatch: {}
 
@@ -51,7 +51,7 @@ jobs:
       - name: Fetch PoE2 leagues and upsert into Supabase
         run: pnpm --filter @pou/leagues run refresh
 
-      # Tells the dashboard's admin panel and the stale alerts that the list is
+      # Tells the admin panel and the stale alerts that the list is
       # fresh. The credentials are scoped to this step: the refresh needs none.
       - name: Record the refresh
         env:

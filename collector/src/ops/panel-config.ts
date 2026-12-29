@@ -4,10 +4,10 @@
  * Later wins:
  *   1. config/collector.json + config/leagues.json, or config/poe2.json for PoE2 (checked in)
  *   2. for PoE1, repository Actions variables (`COLLECTOR_*`, see config-file.ts)
- *   3. the dashboard's admin panel: config/<game>.json and config/shared.json in R2
+ *   3. the admin panel: config/<game>.json and config/shared.json in R2
  *   4. the inputs of a manual dispatch (`COLLECTOR_INPUT_LEAGUE` / `_DEPTH`)
  *
- * The dashboard is the only writer of the `config/` objects; the collector only reads them.
+ * The panel is the only writer of the `config/` objects; the collector only reads them.
  *
  * **One configuration per run.** Workers own characters by `ordinal % workerCount`, so two jobs of
  * one run that disagree on the count would fetch some characters twice and others never. The

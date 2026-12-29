@@ -1,5 +1,5 @@
 /**
- * Read-only probe of the PoE2 data sources (docs/plans/poe2-collection.md in olsCloud-dashboard).
+ * Read-only probe of the PoE2 data sources.
  * Changes nothing. Run it with the ClaudeDiagnostics workflow, which sets the contact address.
  *
  *   script = scripts/diagnostics/probe-poe2.ts

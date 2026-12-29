@@ -1,8 +1,8 @@
 name: POE2 TRADE LISTS
 
 # The PoE2 trade site's lists of filters and stats, stored unchanged at
-# poe2/trade/filters.json and poe2/trade/stats.json in R2 for the dashboard.
-# Two requests every six hours. Scheduled here and not by olsCloud-cron, so a scheduled
+# poe2/trade/filters.json and poe2/trade/stats.json in R2 for the web app.
+# Two requests every six hours. Scheduled here and not by the external scheduler, so a scheduled
 # run reads the admin panel's pause switch itself; a manual run ignores it.
 on:
   schedule:

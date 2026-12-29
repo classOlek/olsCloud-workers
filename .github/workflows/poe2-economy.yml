@@ -3,7 +3,7 @@ name: POE2 ECONOMY
 # economy-poe-ninja.yml for PoE2: every PoE2 category of poe.ninja, one file per
 # league at poe2/economy/<league>.json in R2. The leagues come from poe.ninja's
 # own index; one without prices is skipped after a single request. Dispatched
-# hourly by olsCloud-cron.
+# hourly by the external scheduler.
 on:
   workflow_dispatch: {}
 

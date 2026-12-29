@@ -18,10 +18,9 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
 ```
 
-Scheduling model: the REAL cadence is an external cron scheduler that lives in a
-separate repo (the GH `schedule` crons in `.github/workflows/` are a lossy
-backstop). It dispatches build-roster at :00/:30 (never skipped) and collect
-every 10 min, skipping collect ticks while roster/new-snapshot runs are active
+Scheduling model: the REAL cadence is an external scheduler
+(the GH `schedule` crons in `.github/workflows/` are a lossy backstop).
+It dispatches build-roster at :00/:30 (never skipped) and collect every 10 min, skipping collect ticks while roster/new-snapshot runs are active
 (GitHub has no run priority; the dispatcher enforces it). Snapshots are
 back-to-back: build-roster triggers new-snapshot when no snapshot is live —
 there is no wall-clock snapshot cadence. Outside this model, GitHub itself schedules
@@ -40,15 +39,15 @@ Only PoE2 has price checks (below) and `trade-lists`: the trade site's filters a
 site really shrank it, delete the stored file and run again. PoE1's site answers GitHub's runners with 403;
 do not work around that.
 
-**Crafting data** (`crafting-data`, both games, `collector/src/crafting/`) builds what the dashboard's crafting pages
+**Crafting data** (`crafting-data`, both games, `collector/src/crafting/`) builds what the crafting pages of the web app
 read from public files: RePoE's export of the game files, and for PoE1 GGG's passive tree. It sends no request to GGG. The
-contract is `docs/plans/planner-data.md` in olsCloud-dashboard. Below `planner/` (PoE1) and `poe2/planner/`:
+consumers rely on the format, so it changes only together with them. Below `planner/` (PoE1) and `poe2/planner/`:
 
 | Keys | Writer |
 |---|---|
 | `catalogs/`, `icons/`, `build-state.json` | this command |
-| `inputs/` (PoE1's trade stats, the game's mod table) | the dashboard's Worker, from what a launcher sent |
-| `solver-catalogs/` (PoE1) | olsCloud-agent |
+| `inputs/` (PoE1's trade stats, the game's mod table) | the consumer |
+| `solver-catalogs/` (PoE1) | the publisher of the solver |
 
 - A version is named after its content and never changes. The pointer `current.json` is written last. Only the current and
   the previous version stay. All versions share the images in `icons/art/`.
@@ -56,9 +55,9 @@ contract is `docs/plans/planner-data.md` in olsCloud-dashboard. Below `planner/`
   `BUILDER_VERSION`, or the next run is skipped too.
 - It refuses to publish less than 80 % of the current bases, lines or tiers. If the game really shrank, delete
   `catalogs/current.json` and run again.
-- The bots find a mod on an item by its `statId`, so `statId` must stay what they build. The rule for the names is in
+- The consumers find a mod on an item by its `statId`, so `statId` must stay what they build. The rule for the names is in
   `stat-name.ts`; the game's own mod table wins over it. After a change to the PoE1 tree, run
-  `scripts/check-poe1-parity.ts <olsCloud-agent>/Mods`: it must say "the same bytes".
+  `scripts/check-poe1-parity.ts <reference folder>`: it must say "the same bytes".
 - PoE2's game files have no spawn weights, only required levels. Never publish anything there that looks like a weight.
 - The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
   item classes: a class that is missing there is left out.
@@ -82,7 +81,7 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   after the install command for EE2 in the workflow.
 - `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
 
-**Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
+**Settings and health (the admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in
 R2, saved by the panel → dispatch inputs (`collector/src/ops/panel-config.ts`). `coordinate`
 resolves them once per run and hands them to `work`, `finalize` and `archive`; no other job of that run may
@@ -90,7 +89,7 @@ resolve its own. The `config/` objects in R2 belong to the panel: read them, nev
 
 Each workflow records its last useful result in `status/<game>/*.json`
 (`collector/src/ops/status.ts`); the panel and the scheduler's stale alerts judge health by its age.
-A new or renamed setting also changes `web/src/shared/admin/registry.ts` in olsCloud-dashboard.
+A new or renamed setting has to be added to the admin panel too.
 
 `shared/` is the schema contract. It is a **copy** kept in sync with a separate
 consumer (the web reader) by hand — a change here is a schema change: bump
@@ -119,7 +118,7 @@ consumer (the web reader) by hand — a change here is a schema change: bump
 6. **The product token sent to GGG must stay neutral** — identifiability is
    carried by the contact address, not by leaking a project name.
 7. **Detail leaves R2 only as a verified copy.** Retention moves completed
-   snapshots' detail Parquet to releases of the private `olsCloud-archive` repo
+   snapshots' detail Parquet to releases of the archive repository
    and records it in `archive.json` (`collector/src/archive/`). A file is deleted
    from R2 only after its copy was verified and recorded. Never
    delete detail to make room. R2 keeps only the detail of the snapshot being
@@ -135,7 +134,7 @@ consumer (the web reader) by hand — a change here is a schema change: bump
 
 ## GitHub Actions: no checks
 
-**This is by design, decided by the owner in December 2026 for all olsCloud repositories. Do not change it.** Actions run
+**This is by design, decided by the owner in December 2026 for all repositories of the owner. Do not change it.** Actions run
 the collectors, `publish-shared` and the diagnostics. No workflow runs tests, type checks, linters or any other check, on
 any trigger, also not by hand. Do not add or re-enable one. You run them yourself, on the commit you will push to `main`:
 "Local development" below. The next scheduled run uses what is on `main`, tested or not.

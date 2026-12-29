@@ -64,7 +64,7 @@ jobs:
       - name: Fetch PoE leagues and upsert into Supabase
         run: pnpm --filter @pou/leagues run refresh
 
-      # Tells the dashboard's admin panel and the stale alerts that the list is
+      # Tells the admin panel and the stale alerts that the list is
       # fresh. The credentials are scoped to this step: the refresh needs none.
       - name: Record the refresh
         env:

@@ -1,8 +1,8 @@
 name: POE2 CRAFTING DATA
 
-# Builds PoE2's bases, mod pools and icons for the dashboard's crafting pages, from the public files
-# of RePoE, and stores them below poe2/planner/ in R2. A run without
-# anything new ends early. Dispatched by olsCloud-cron and by the admin panel.
+# Builds PoE2's bases, mod pools and icons for the crafting pages of the web app, from
+# the public files of RePoE, and stores them below poe2/planner/ in R2. A run without
+# anything new ends early. Dispatched by the external scheduler and by the admin panel.
 on:
   workflow_dispatch: {}
 

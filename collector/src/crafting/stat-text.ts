@@ -26,8 +26,8 @@ const inRange = (value: number, min: number | null, max: number | null): boolean
   (min === null || value >= min) && (max === null || value <= max);
 
 /**
- * PoE1's lines, exactly as the bot built them. They are saved in strategies and compared with the
- * bots' own copies, so do not improve them here.
+ * PoE1's lines, exactly as they have always been built. They are saved in strategies and
+ * compared with the consumers' own copies, so do not improve them here.
  */
 export class Poe1StatText {
   private readonly main: Map<string, RepoeTranslation>;
@@ -61,7 +61,7 @@ export class Poe1StatText {
   }
 
   /**
-   * The bot took these from the game's stat table: always the first form, no sign, and line breaks
+   * These are as the game's stat table has them: always the first form, no sign, and line breaks
    * written out as a backslash and an "n".
    */
   private asTheGameTableHasIt(id: string): string {

@@ -1,10 +1,9 @@
 /**
- * Builds what the dashboard's crafting pages read: bases, mod pools, labels, trade ids and icons,
- * for both games, from public files. The contract is `docs/plans/planner-data.md` in
- * olsCloud-dashboard.
+ * Builds what the crafting pages of the web app read: bases, mod pools, labels, trade ids and icons,
+ * for both games, from public files. The consumers rely on the format.
  *
- * Two inputs come from a launcher and are optional: PoE1's trade stat list, because that site
- * refuses cloud servers, and the game's own mod table. The dashboard stores them; without them a
+ * Two inputs come from the consumer and are optional: PoE1's trade stat list, because that site
+ * refuses cloud servers, and the game's own mod table. Without them a
  * build goes on with less, and says so in its steps.
  *
  * A run in which nothing changed since the last build ends early. Everything is published under a
@@ -270,7 +269,7 @@ type InputName = 'trade-stats' | 'game-mods' | 'harvest' | 'currencies';
 interface Input {
   bytes: Uint8Array | undefined;
   hash: string | null;
-  /** From the note the dashboard stored with it. */
+  /** From the note the consumer stored with it. */
   at: string | null;
   agentName: string;
   /** Taken from the current version, because nobody stored the input itself. */
@@ -293,7 +292,7 @@ async function readInputs(
     const hash = bytes ? sha256(bytes) : null;
     return { bytes, hash, at: null, agentName: '', fromVersion };
   };
-  const fromAgent = async (file: string, inCurrentVersion?: string): Promise<Input> => {
+  const fromConsumer = async (file: string, inCurrentVersion?: string): Promise<Input> => {
     const input = await read(inputKey(file), inCurrentVersion);
     if (!input.bytes || input.fromVersion !== undefined) return input;
     const metaKey = inputKey(file.replace(/\.json(\.gz)?$/, '.meta.json'));
@@ -310,9 +309,9 @@ async function readInputs(
   const poe1 = game === 'poe1';
   return {
     'trade-stats': poe1
-      ? await fromAgent('trade-stats.json', 'trade_stats.json')
+      ? await fromConsumer('trade-stats.json', 'trade_stats.json')
       : await read(TRADE_STATS_PATH),
-    'game-mods': await fromAgent('game-mods.json.gz'),
+    'game-mods': await fromConsumer('game-mods.json.gz'),
     harvest: poe1 ? await read(solverKey('harvest.json'), 'harvest.json') : none,
     currencies: poe1 ? await read(solverKey('currencies.json'), 'currencies.json') : none,
   };
@@ -376,7 +375,7 @@ async function buildPoe1(
 ): Promise<Build> {
   const tradeInput = inputs['trade-stats'];
   const trade = await inStep('trade-stats', () => {
-    if (!tradeInput.bytes) throw new Error('no launcher has stored the trade stat list yet');
+    if (!tradeInput.bytes) throw new Error('nobody has stored the trade stat list yet');
     return { ...parseTradeStats(tradeInput.bytes), text: decode(tradeInput.bytes) };
   });
   const [harvest, currencies] = await inStep('solver-lists', () => [

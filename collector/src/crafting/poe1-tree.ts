@@ -1,7 +1,6 @@
 /**
  * PoE1's `mod_tree.json`: group -> base -> pool -> mod line -> tiers, laid out like Craft of Exile.
- * A port of `ModDumpService.Compute` of olsCloud-agent, which built the same file inside a running
- * bot. `scripts/check-poe1-parity.ts` compares the two.
+ * `scripts/check-poe1-parity.ts` compares it with a reference.
  */
 import type { GameMods } from './game-mods.js';
 import { restoreGemStats } from './gem-stats.js';

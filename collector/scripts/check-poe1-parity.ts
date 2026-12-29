@@ -1,9 +1,10 @@
 /**
- * Compares our PoE1 mod tree with the one the bot built, from the same inputs.
+ * Compares our PoE1 mod tree with a reference that was built elsewhere, from the same inputs.
  *
- *   COLLECTOR_CONTACT_EMAIL=… pnpm exec tsx scripts/check-poe1-parity.ts <olsCloud-agent>/Mods
+ *   COLLECTOR_CONTACT_EMAIL=… pnpm exec tsx scripts/check-poe1-parity.ts <reference folder>
  *
- * The directory needs `dpb_mods_clean/`, `repoe_mods_clean/` and `computed/mod_tree.json`. The texts
+ * The folder needs `repoe_mods_clean/`, the game's dump in another folder `*_mods_clean/`, and
+ * `computed/mod_tree.json`. The texts
  * of heist gear, relics and maps are not in it, so those come from RePoE. With the game's dump the
  * trees must be the same byte for byte, all but `builtAt`. Without it, the differences are listed.
  */
@@ -16,7 +17,7 @@ import { buildPoe1Tree, type ModTree, type TreeLine } from '../src/crafting/poe1
 import type { RepoeTranslation } from '../src/crafting/repoe.js';
 import { POE1_SPECIAL_TRANSLATIONS, REPOE_URL } from '../src/crafting/sources.js';
 
-interface DpbMod {
+interface DumpedMod {
   internalName: string;
   modType: string;
   level: number;
@@ -25,18 +26,22 @@ interface DpbMod {
 }
 
 const dir = process.argv[2];
-if (!dir) throw new Error('usage: check-poe1-parity.ts <Mods directory>');
+if (!dir) throw new Error('usage: check-poe1-parity.ts <reference folder>');
 
 const read = <T>(...path: string[]): T => JSON.parse(readFileSync(join(dir, ...path), 'utf8')) as T;
 const repoe = <T>(name: string): T => read<T>('repoe_mods_clean', name);
 
-/** The bot's old dump in the format of `inputs/game-mods.json.gz`. */
+/** The game's dump in the format of `inputs/game-mods.json.gz`. */
 function convertDump(): GameMods {
   const statIds: Record<string, string> = {};
   const mods: unknown[] = [];
-  for (const file of readdirSync(join(dir!, 'dpb_mods_clean')).sort()) {
+  const dump = readdirSync(dir!).find(
+    (name) => name.endsWith('_mods_clean') && name !== 'repoe_mods_clean',
+  );
+  if (!dump) throw new Error('no dump of the game in the reference folder');
+  for (const file of readdirSync(join(dir!, dump)).sort()) {
     if (file === 'index.json') continue;
-    for (const mod of read<DpbMod[]>('dpb_mods_clean', file)) {
+    for (const mod of read<DumpedMod[]>(dump, file)) {
       for (const stat of mod.stats) statIds[stat.gggId] = stat.enumName;
       const stats = mod.stats.map((s) => [s.gggId, s.min, s.max]);
       mods.push([mod.internalName, mod.displayName, mod.modType, mod.level, stats]);
@@ -94,8 +99,8 @@ console.log(`with the game's dump: ${same ? 'the same bytes' : 'DIFFERENT'} (${w
 if (!same) {
   let at = 0;
   while (withDump[at] === expectedText[at]) at++;
-  console.log(`  bot : …${expectedText.slice(at - 200, at + 200)}`);
-  console.log(`  ours: …${withDump.slice(at - 200, at + 200)}`);
+  console.log(`  theirs: …${expectedText.slice(at - 200, at + 200)}`);
+  console.log(`  ours  : …${withDump.slice(at - 200, at + 200)}`);
   process.exitCode = 1;
 }
 
@@ -128,6 +133,6 @@ for (const [where] of changed.values()) {
 console.log(`  by group: ${JSON.stringify(Object.fromEntries(groups))}`);
 for (const [mod, [where, a, b, la, lb]] of [...changed].slice(0, 12)) {
   console.log(
-    `  ${mod} (${where})\n    bot : ${a}\n          ${la}\n    ours: ${b}\n          ${lb}`,
+    `  ${mod} (${where})\n    theirs: ${a}\n            ${la}\n    ours  : ${b}\n            ${lb}`,
   );
 }

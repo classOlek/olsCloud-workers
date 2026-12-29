@@ -1,18 +1,18 @@
 /**
- * How a mod line is named. A bot builds the same `statId` from a live item, so a line picked in the
- * dashboard finds the mod on the item: "Suffix|BaseColdDamageResistancePct".
+ * How a mod line is named. The consumer builds the same `statId` from an item, so a line picked in the
+ * web app finds the mod on the item: "Suffix|BaseColdDamageResistancePct".
  */
 import type { GameMods } from './game-mods.js';
 import type { RepoeMod, RepoeStat } from './repoe.js';
 import { statEnumName } from './stat-name.js';
 
-/** DreamPoeBot lists no more stats of a mod than this, DreamPoeBot2 up to 8. */
+/** The game shows no more stats of a mod than this. */
 export const POE1_MAX_STATS = 4;
 export const POE2_MAX_STATS = 8;
 
 /**
- * The stats the bot sees. The game's dump decides; without it, those of RePoE's first `maxStats` that
- * have a text, because DreamPoeBot leaves out the others. Values always come from RePoE.
+ * The stats that the game shows. Its own mod table decides; without it, those of RePoE's first
+ * `maxStats` that have a text, because the others are not shown. Values always come from RePoE.
  */
 export function visibleStats(
   internalName: string,

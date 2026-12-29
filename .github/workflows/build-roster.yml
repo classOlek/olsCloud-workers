@@ -59,7 +59,7 @@ env:
   # Hard rule #1: identifiable User-Agent with a contact address. The
   # collector throws without it (intended) — a misconfigured run fails loudly.
   COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
-  # Precedence: dispatch input (COLLECTOR_INPUT_*) → the dashboard's admin panel →
+  # Precedence: dispatch input (COLLECTOR_INPUT_*) → the admin panel →
   # repository Actions variable → config file. See collector/src/ops/panel-config.ts.
   COLLECTOR_INPUT_LEAGUE: ${{ inputs.league }}
   COLLECTOR_LEAGUE: ${{ vars.COLLECTOR_LEAGUE }}

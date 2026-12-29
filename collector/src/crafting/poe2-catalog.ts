@@ -284,7 +284,7 @@ function addTier(
     pool.set(lineKey, line);
   }
   for (const tag of mod.implicit_tags) line.tags.add(tag);
-  // All stats, not only those the bot sees: the line should read as it does in the game.
+  // All stats, not only the visible ones: the line should read as it does in the game.
   const { label, range, parts } = text.line(mod.stats);
   line.tiers.set(internalName, {
     label: label || internalName,

@@ -1,7 +1,7 @@
 /**
- * The admin panel's pause switches: `config/controls.json`, written by the dashboard only.
+ * The admin panel's pause switches: `config/controls.json`, written by the panel only.
  *
- * olsCloud-cron honours them for the workers it dispatches. A workflow that GitHub schedules by
+ * The external scheduler honours them for the workers it dispatches. A workflow that GitHub schedules by
  * itself has to read its own switch, and does so only on a scheduled run: *Run now* works on a
  * paused worker too.
  */

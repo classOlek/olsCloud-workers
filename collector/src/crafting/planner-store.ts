@@ -1,6 +1,6 @@
 /**
  * The planner's versioned folders in R2: `planner/<area>/<version>/…` and the pointer
- * `planner/<area>/current.json`. The dashboard's `/data` proxy decides how long a browser may keep
+ * `planner/<area>/current.json`. The web app decides how long a browser may keep
  * them: a version forever, the pointer never. So a version's files must not change.
  */
 import { createHash } from 'node:crypto';

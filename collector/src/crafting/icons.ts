@@ -17,7 +17,7 @@ import { ordinal } from './text.js';
 import type { Web } from './web.js';
 
 export interface IconIndex {
-  /** Lower-cased art path (`Item.RenderArt` of the bots) -> file. */
+  /** Lower-cased art path of an item -> file. */
   byArt: Record<string, string>;
   /** Item name -> file. */
   byName: Record<string, string>;
