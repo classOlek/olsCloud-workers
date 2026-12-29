@@ -24,7 +24,7 @@ export const TRADE_LISTS_WORKER = 'trade-lists';
 export const TRADE_FILTERS_PATH = 'trade/filters.json';
 export const TRADE_STATS_PATH = 'trade/stats.json';
 
-const TRADE_DATA_URL = 'https://pathofexile2.com/api/trade/data';
+export const TRADE_DATA_URL = 'https://pathofexile2.com/api/trade/data';
 const PAUSE_MILLIS = 5_000;
 
 export interface TradeListsConfig {
@@ -145,6 +145,9 @@ async function storedCount(
 
 /** Validates `{ result: [{ id, filters: [{ id }] }] }`. */
 export const countFilters = (data: unknown): number => countEntries(data, 'filters', ['id']);
+
+/** Validates `{ result: [{ id, entries: [{ type }] }] }`, the site's list of items. */
+export const countItems = (data: unknown): number => countEntries(data, 'entries', ['type']);
 
 /** Validates `{ result: [{ id, entries: [{ id, text }] }] }`. */
 export const countStats = (data: unknown): number => countEntries(data, 'entries', ['id', 'text']);

@@ -7,6 +7,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -98,7 +99,7 @@ export class S3ObjectStore implements ObjectStore {
     }
   }
 
-  async put(key: string, body: Uint8Array): Promise<void> {
+  async put(key: string, body: Uint8Array, metadata?: Record<string, string>): Promise<void> {
     await retryTransient(
       () =>
         this.client.send(
@@ -107,10 +108,24 @@ export class S3ObjectStore implements ObjectStore {
             Key: key,
             Body: body,
             ContentType: contentTypeForKey(key),
+            ...(metadata ? { Metadata: metadata } : {}),
           }),
         ),
       this.retry,
     );
+  }
+
+  async metadata(key: string): Promise<Record<string, string> | undefined> {
+    try {
+      const out = await retryTransient(
+        () => this.client.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key: key })),
+        this.retry,
+      );
+      return out.Metadata ?? {};
+    } catch (err) {
+      if (isNotFound(err)) return undefined;
+      throw err;
+    }
   }
 
   async delete(key: string): Promise<void> {

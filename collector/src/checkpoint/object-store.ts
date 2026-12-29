@@ -13,7 +13,10 @@ export interface ObjectInfo {
 
 export interface ObjectStore {
   get(key: string): Promise<Uint8Array | undefined>;
-  put(key: string, body: Uint8Array): Promise<void>;
+  /** `metadata` is stored with the object and comes with a listing. ASCII values, 2 KB in all. */
+  put(key: string, body: Uint8Array, metadata?: Record<string, string>): Promise<void>;
+  /** What was stored with an object; undefined when there is no such object. */
+  metadata(key: string): Promise<Record<string, string> | undefined>;
   delete(key: string): Promise<void>;
   /** Keys + sizes under a prefix (listing / usage accounting, no body fetch). */
   listDetailed(prefix: string): Promise<ObjectInfo[]>;
@@ -24,7 +27,8 @@ export function prefixedStore(store: ObjectStore, prefix: string): ObjectStore {
   if (prefix === '') return store;
   return {
     get: (key) => store.get(prefix + key),
-    put: (key, body) => store.put(prefix + key, body),
+    put: (key, body, metadata) => store.put(prefix + key, body, metadata),
+    metadata: (key) => store.metadata(prefix + key),
     delete: (key) => store.delete(prefix + key),
     listDetailed: async (under) =>
       (await store.listDetailed(prefix + under)).map((info) => ({
@@ -52,23 +56,30 @@ export function putJson(
   key: string,
   value: unknown,
   pretty = false,
+  metadata?: Record<string, string>,
 ): Promise<void> {
   const text = pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);
-  return store.put(key, new TextEncoder().encode(text));
+  return store.put(key, new TextEncoder().encode(text), metadata);
 }
 
 /** Working in-memory implementation for tests (prefer fakes over mocks). */
 export class MemoryObjectStore implements ObjectStore {
   private readonly objects = new Map<string, Uint8Array>();
+  private readonly metadataOf = new Map<string, Record<string, string>>();
 
   get(key: string): Promise<Uint8Array | undefined> {
     const value = this.objects.get(key);
     return Promise.resolve(value ? value.slice() : undefined);
   }
 
-  put(key: string, body: Uint8Array): Promise<void> {
+  put(key: string, body: Uint8Array, metadata: Record<string, string> = {}): Promise<void> {
     this.objects.set(key, body.slice());
+    this.metadataOf.set(key, metadata);
     return Promise.resolve();
+  }
+
+  metadata(key: string): Promise<Record<string, string> | undefined> {
+    return Promise.resolve(this.objects.has(key) ? this.metadataOf.get(key) : undefined);
   }
 
   delete(key: string): Promise<void> {

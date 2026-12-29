@@ -7,8 +7,13 @@
 import type { HttpClient } from '../sources/types.js';
 
 export function createFetchHttpClient(): HttpClient {
-  return async ({ url, headers }) => {
-    const res = await fetch(url, { headers, redirect: 'manual' });
+  return async ({ url, headers, body: sent, timeoutMillis }) => {
+    const res = await fetch(url, {
+      headers,
+      redirect: 'manual',
+      ...(sent === undefined ? {} : { method: 'POST', body: sent }),
+      ...(timeoutMillis === undefined ? {} : { signal: AbortSignal.timeout(timeoutMillis) }),
+    });
     const lower: Record<string, string> = {};
     res.headers.forEach((value, key) => {
       lower[key.toLowerCase()] = value;

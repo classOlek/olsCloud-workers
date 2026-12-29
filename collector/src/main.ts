@@ -44,6 +44,11 @@
  *   crafting-data — the CRAFTING DATA workflows (both games): build the planner's
  *                bases, mod pools and icons from public files and publish them
  *                below planner/. No GGG request.
+ *   price-checks — the POE2 PRICE CHECKS workflow (PoE2 only): work through the
+ *                queue of items to price on the trade site.
+ *   price-engine-check, price-engine-publish — the POE2 PRICE ENGINE workflow
+ *                (PoE2 only): is there a new Exiled Exchange 2 to build, and
+ *                store the file that was built.
  *
  * COLLECTOR_GAME picks the game (default poe1). PoE2 has only the commands in
  * POE2_COMMANDS; its data lives below `poe2/`.
@@ -53,6 +58,8 @@
  * buildUserAgent throws without COLLECTOR_CONTACT_EMAIL — intended, so a
  * misconfigured workflow fails loudly instead of shipping an anonymous UA.
  */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { buildUserAgent } from './config.js';
 import { treeVersionFor, type CollectorConfig } from './config-file.js';
 import { selectCollectLeague } from './select-league.js';
@@ -80,6 +87,14 @@ import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
 import { collectTradeLists } from './trade/trade-lists.js';
 import { buildCraftingData } from './crafting/crafting-data.js';
+import {
+  isEngineCurrent,
+  publishEngine,
+  tradeDataForBuild,
+  versionOf,
+} from './price-check/engine-release.js';
+import { runPriceChecks } from './price-check/price-checks.js';
+import { PublicError, withPublicErrors } from './price-check/public-error.js';
 import { createWeb } from './crafting/web.js';
 import { resetAbortedCheckpoints, shouldResetAborted } from './reset-aborted.js';
 import {
@@ -94,6 +109,8 @@ import {
   writeCraftingDataStatus,
   writeEconomyStatus,
   writeLeaguesStatus,
+  writePriceChecksStatus,
+  writePriceEngineStatus,
   writeRosterStatus,
   writeSnapshotStatus,
   writeStorageStatus,
@@ -107,12 +124,15 @@ import {
   economyExitCode,
   emitSummary,
   finalizeExitCode,
+  priceChecksExitCode,
   renderBuildSummary,
   renderCoordinateSummary,
   renderCraftingDataSummary,
   renderCreateSummary,
   renderEconomySummary,
   renderFinalizeSummary,
+  renderPriceChecksSummary,
+  renderPriceEngineCheck,
   renderRetentionSummary,
   renderSnapshotIdleSummary,
   renderTradeListsSummary,
@@ -122,7 +142,7 @@ import {
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required`);
+  if (!value) throw new PublicError(`${name} is required`);
   return value;
 }
 
@@ -470,6 +490,56 @@ async function craftingData(run: Run): Promise<number> {
   }
 }
 
+/** Its log is public: see `price-check/price-checks.ts`. */
+const priceChecks = (run: Run): Promise<number> =>
+  withPublicErrors(async () => {
+    const summary = await runPriceChecks(
+      { userAgent: buildUserAgent() },
+      {
+        clock: systemClock,
+        http: createFetchHttpClient(),
+        store: run.store,
+        log: (message) => console.log(`[price-check] ${message}`),
+      },
+    );
+    emitSummary(renderPriceChecksSummary(summary));
+    await writePriceChecksStatus(statusContext(run), summary);
+    return priceChecksExitCode(summary);
+  });
+
+const priceEngineCheck = (run: Run): Promise<number> =>
+  withPublicErrors(async () => {
+    const tag = requireEnv('EE2_TAG');
+    const current = await isEngineCurrent(tag, run);
+    if (current) {
+      await writePriceEngineStatus(statusContext(run), versionOf(tag));
+    } else {
+      const { items, stats } = await tradeDataForBuild(
+        { userAgent: buildUserAgent() },
+        { store: run.store, http: createFetchHttpClient() },
+      );
+      const folder = requireEnv('TRADE_DATA_DIR');
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, 'items.json'), items);
+      await writeFile(join(folder, 'stats.json'), stats);
+    }
+    emitSummary(renderPriceEngineCheck(tag, !current));
+    return 0;
+  });
+
+const priceEnginePublish = (run: Run): Promise<number> =>
+  withPublicErrors(async () => {
+    // Read as data. Only `price-check/engine.ts` runs it.
+    const file = await readFile(requireEnv('ENGINE_FILE'));
+    const { version, sha256 } = await publishEngine(requireEnv('EE2_TAG'), file, {
+      store: run.store,
+      clock: systemClock,
+    });
+    console.log(`[price-engine] published ${version}, sha256 ${sha256}`);
+    await writePriceEngineStatus(statusContext(run), version);
+    return 0;
+  });
+
 type ConfiguredHandler = (
   config: CollectorConfig,
   run: Run,
@@ -491,8 +561,18 @@ const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
   'crafting-data': craftingData,
   economy,
   'leagues-status': leaguesStatus,
+  'price-checks': priceChecks,
+  'price-engine-check': priceEngineCheck,
+  'price-engine-publish': priceEnginePublish,
   'trade-lists': tradeLists,
 };
+
+const ONLY_POE2_COMMANDS: readonly string[] = [
+  'price-checks',
+  'price-engine-check',
+  'price-engine-publish',
+  'trade-lists',
+];
 
 /** The other commands read characters from endpoints that answer with PoE1 data for PoE2 names. */
 const POE2_COMMANDS: readonly string[] = [
@@ -500,7 +580,7 @@ const POE2_COMMANDS: readonly string[] = [
   'crafting-data',
   'economy',
   'leagues-status',
-  'trade-lists',
+  ...ONLY_POE2_COMMANDS,
 ];
 
 async function main(): Promise<number> {
@@ -508,6 +588,9 @@ async function main(): Promise<number> {
   const game = gameOf(process.env);
   if (game === 'poe2' && !POE2_COMMANDS.includes(command)) {
     throw new Error(`"${command}" does not exist for PoE2`);
+  }
+  if (game !== 'poe2' && ONLY_POE2_COMMANDS.includes(command)) {
+    throw new Error(`"${command}" exists for PoE2 only`);
   }
   const plain = PLAIN_HANDLERS[command];
   const handler = HANDLERS[command];

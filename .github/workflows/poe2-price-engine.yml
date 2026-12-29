@@ -1,0 +1,199 @@
+name: POE2 PRICE ENGINE
+
+# Keeps Exiled Exchange 2 (EE2), which POE2 PRICE CHECKS makes its searches with, up to date: builds its
+# newest release into one file and stores it below poe2/price-checks/engine/ in R2. A run without a new
+# release ends after the first job. Dispatched by the external scheduler.
+#
+# EE2 is code of somebody else, so the job that builds it gets no secret and no cache that another job
+# uses, and the job that publishes the file never runs it. Everything in the artifacts is public.
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: poe2-price-engine
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Find EE2's newest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh api repos/Kvan7/Exiled-Exchange-2/releases/latest --jq .tag_name)
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The newest release has an unusual tag"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Writes the trade site's lists for the build, but only when there is something to build.
+      - name: Compare it with the published engine
+        id: check
+        env:
+          COLLECTOR_GAME: poe2
+          COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          EE2_TAG: ${{ steps.release.outputs.tag }}
+          TRADE_DATA_DIR: ${{ runner.temp }}/trade-data
+        run: pnpm --filter @pou/collector run price-engine-check
+
+      - name: Hand over the trade site's lists
+        if: steps.check.outputs.build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trade-data
+          path: ${{ runner.temp }}/trade-data
+          if-no-files-found: error
+          retention-days: 1
+
+  # No secret may ever get in here, and no `cache:`.
+  build:
+    needs: [check]
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Get EE2
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Kvan7/Exiled-Exchange-2
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          path: ee2
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Without its lock file, which does not fit its package.json. No script of a package may run.
+      - name: Install what EE2 needs
+        run: >-
+          pnpm --dir ee2/renderer install --prod --ignore-workspace --ignore-pnpmfile --ignore-scripts
+          --no-lockfile --config.node-linker=hoisted
+
+      - name: Get the trade site's lists
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: trade-data
+          path: ${{ runner.temp }}/trade-data
+
+      # An engine that does not read the sample items must not be published, so this is a part of the build.
+      - name: Build the engine and try it on the sample items
+        run: >-
+          pnpm --filter @pou/collector run price-engine-build
+          "$GITHUB_WORKSPACE/ee2" "$RUNNER_TEMP/trade-data" "$RUNNER_TEMP/engine.cjs"
+
+      - name: Hand over the engine
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine
+          path: ${{ runner.temp }}/engine.cjs
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Into a folder of its own, where nothing looks for code.
+      - name: Get the engine
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: engine
+          path: ${{ runner.temp }}/engine
+
+      - name: Store the engine
+        env:
+          COLLECTOR_GAME: poe2
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          EE2_TAG: ${{ needs.check.outputs.tag }}
+          ENGINE_FILE: ${{ runner.temp }}/engine/engine.cjs
+        run: pnpm --filter @pou/collector run price-engine-publish
+
+  # One issue, and silence for as long as it is open. No other workflow uses this title.
+  alert:
+    needs: [check, build, publish]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          export TITLE="PoE2 price engine not updated"
+          LABEL="collector-alert"
+          OPEN=$(gh issue list --state open --label "$LABEL" --limit 100 --json title --jq 'map(select(.title == env.TITLE)) | length')
+          [ "$OPEN" = "0" ] || exit 0
+          gh label create "$LABEL" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          gh issue create --title "$TITLE" --label "$LABEL" --body "A POE2 PRICE ENGINE run failed: $RUN_URL
+
+          The engine before stays in use. If EE2 does not read a sample item any more, look whether EE2 or the sample in collector/engine/samples.ts is right. No further failure is reported while this issue is open."

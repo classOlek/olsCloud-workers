@@ -1,0 +1,76 @@
+name: POE2 PRICE CHECKS
+
+# Works through the queue of price checks in R2, one after the other: Exiled Exchange 2 makes the search,
+# the trade site answers, the result goes back to R2. Dispatched by the external scheduler when something
+# waits. A run ends when the queue is empty or after 15 minutes.
+#
+# The log of this workflow is public. It must never have an input, and nothing about an item, a league, a
+# price or a person may be printed (collector/src/price-check/price-checks.ts).
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: poe2-price-checks
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      # Not older than 25: only from there on does the permission model keep the engine off the network.
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Work through the queue
+        env:
+          COLLECTOR_GAME: poe2
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          # Identifiable User-Agent with a reachable contact address (hard rule #1).
+          COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+        run: pnpm --filter @pou/collector run price-checks
+
+  # One issue, and silence for as long as it is open. No other workflow uses this title.
+  alert:
+    needs: [check]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          export TITLE="PoE2 price checks failing"
+          LABEL="collector-alert"
+          OPEN=$(gh issue list --state open --label "$LABEL" --limit 100 --json title --jq 'map(select(.title == env.TITLE)) | length')
+          [ "$OPEN" = "0" ] || exit 0
+          gh label create "$LABEL" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          gh issue create --title "$TITLE" --label "$LABEL" --body "A POE2 PRICE CHECKS run failed: $RUN_URL
+
+          If the trade site refused the runner (401 or 403), do not work around it. The log is short on purpose, because it is public; the reasons of failed checks are in their results. No further failure is reported while this issue is open."

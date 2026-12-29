@@ -20,6 +20,7 @@ import type { RetentionSummary } from './retention/retention.js';
 import { economyComplete, type EconomySummary } from './economy/poe-ninja.js';
 import type { CraftingSummary } from './crafting/crafting-data.js';
 import type { TradeListsSummary } from './trade/trade-lists.js';
+import type { PriceChecksSummary } from './price-check/price-checks.js';
 
 /**
  * The coordinate→worker hand-off contract, in one place. snapshot.yml fans the
@@ -444,6 +445,34 @@ export function renderTradeListsSummary(summary: TradeListsSummary): RenderedSum
     markdown: ['## PoE2 trade lists', '', text].join('\n'),
     outputs: {},
     json: { kind: 'trade_lists', ...summary },
+  };
+}
+
+/** Everybody can read this, so it has counts only (price-check/price-checks.ts). */
+export function renderPriceChecksSummary(summary: PriceChecksSummary): RenderedSummary {
+  const { done, failed, waiting, stopReason } = summary;
+  return {
+    markdown: [
+      '## PoE2 price checks',
+      '',
+      table(['done', 'failed', 'waiting', 'stop reason'], [[done, failed, waiting, stopReason]]),
+    ].join('\n'),
+    outputs: {},
+    json: { kind: 'price_checks', done, failed, waiting, stopReason },
+  };
+}
+
+/** Fail (→ alert) when the site refused us. A wait that is too long for a run is normal. */
+export function priceChecksExitCode(summary: PriceChecksSummary): number {
+  return summary.stopReason === 'refused' ? 1 : 0;
+}
+
+/** poe2-price-engine.yml builds only when `build` is 'true', from the release `tag`. */
+export function renderPriceEngineCheck(tag: string, build: boolean): RenderedSummary {
+  return {
+    markdown: `## PoE2 price engine\n\nExiled Exchange 2 ${tag}: ${build ? 'to be built' : 'nothing new'}.`,
+    outputs: { build: String(build), tag },
+    json: { kind: 'price_engine_check', tag, build },
   };
 }
 

@@ -10,6 +10,10 @@
 export interface HttpRequest {
   url: string;
   headers: Record<string, string>;
+  /** A request with a body is a POST. */
+  body?: string;
+  /** Without one, `fetch` decides how long to wait for an answer. */
+  timeoutMillis?: number;
 }
 
 export interface HttpResponse {

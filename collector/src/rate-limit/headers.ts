@@ -125,11 +125,19 @@ export function activeRestrictionSec(rules: RateLimitRule[]): number {
   return sec;
 }
 
-/** Whether a rule's state shows a window with no request left in it. */
-export function hasUsedUpLimit(rules: RateLimitRule[]): boolean {
-  return rules.some((rule) =>
-    rule.limits.some((limit) =>
-      rule.state.some((s) => s.periodSec === limit.periodSec && s.hits >= limit.hits),
-    ),
-  );
+/** Longest window (seconds) with no request left in it. 0 when there is none. */
+export function usedUpPeriodSec(rules: RateLimitRule[]): number {
+  let sec = 0;
+  for (const rule of rules) {
+    for (const limit of rule.limits) {
+      const usedUp = rule.state.some(
+        (s) => s.periodSec === limit.periodSec && s.hits >= limit.hits,
+      );
+      if (usedUp) sec = Math.max(sec, limit.periodSec);
+    }
+  }
+  return sec;
 }
+
+/** Whether a rule's state shows a window with no request left in it. */
+export const hasUsedUpLimit = (rules: RateLimitRule[]): boolean => usedUpPeriodSec(rules) > 0;

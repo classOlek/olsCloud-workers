@@ -1,0 +1,100 @@
+import type { EconomySnapshotFile } from '@classolek/shared';
+import { describe, expect, it } from 'vitest';
+import { priceOf, ratesOf, type Rates } from './price.js';
+
+/** 1 divine = 40 chaos = 200 exalted. */
+const RATES: Rates = new Map([
+  ['divine', 1],
+  ['chaos', 1 / 40],
+  ['exalted', 1 / 200],
+  ['mirror', 1000],
+]);
+const NONE: Rates = new Map();
+
+let sellers = 0;
+const listing = (amount: number, currency = 'divine', name = `s${++sellers}`): object => ({
+  id: 'x',
+  listing: { price: { type: '~price', amount, currency }, account: { name } },
+  item: {},
+});
+const all = (currency: string, ...amounts: number[]) =>
+  amounts.map((amount) => listing(amount, currency));
+
+describe('ratesOf', () => {
+  const file = (Currency: unknown) =>
+    ({ categories: { exchange: { Currency } } }) as unknown as EconomySnapshotFile;
+
+  it('gives divine orbs whatever the currency of the file is, by the names of the items', () => {
+    const rates = ratesOf(
+      file({
+        core: { primary: 'exalted', rates: { divine: 0.005, chaos: 0.2 } },
+        items: [{ id: 'm', name: 'Mirror of Kalandra' }],
+        lines: [
+          { id: 'm', primaryValue: 200_000 },
+          { id: 'divine', primaryValue: 1 }, // less exact than the rate
+          { id: 'vaal', primaryValue: 0 },
+          { id: 'splinter', primaryValue: 3 },
+          null,
+        ],
+      }),
+    );
+    expect(Object.fromEntries(rates)).toEqual({
+      divine: 1,
+      exalted: 0.005,
+      chaos: 0.025,
+      mirror: 1000,
+    });
+  });
+
+  it('is empty when nobody can say what a divine orb is worth', () => {
+    expect(ratesOf(file(undefined)).size).toBe(0);
+    expect(ratesOf(file({ core: { primary: 'chaos' } })).size).toBe(0);
+    expect(ratesOf({} as EconomySnapshotFile).size).toBe(0);
+  });
+});
+
+describe('priceOf', () => {
+  it('takes the median of the five cheapest sellers', () => {
+    expect(priceOf(all('divine', 9, 3, 1, 2, 100, 5), RATES)).toEqual({
+      amount: 3,
+      currency: 'divine',
+      sellers: 5,
+    });
+    expect(priceOf(all('divine', 10, 20), RATES)).toEqual({
+      amount: 15,
+      currency: 'divine',
+      sellers: 2,
+    });
+  });
+
+  it('counts the cheapest listing of a seller only', () => {
+    const listings = [listing(1, 'divine', 'a'), listing(2, 'divine', 'a'), listing(9)];
+    expect(priceOf(listings, RATES)).toEqual({ amount: 5, currency: 'divine', sellers: 2 });
+  });
+
+  it('compares currencies and writes a whole amount in the most valuable that is close enough', () => {
+    expect(priceOf(all('exalted', 200), RATES)).toMatchObject({ amount: 1, currency: 'divine' });
+    // 1.3 divine is 23 % off as 1 divine, and 52 chaos.
+    expect(priceOf(all('exalted', 260), RATES)).toMatchObject({ amount: 52, currency: 'chaos' });
+    // Too little for each of them.
+    expect(priceOf(all('exalted', 0.2), RATES)).toMatchObject({ amount: 1, currency: 'exalted' });
+  });
+
+  it('leaves out what has no rate, no price or no sense', () => {
+    const listings = [
+      listing(1, 'unknown-orb'),
+      { listing: { price: null } },
+      {},
+      listing(0),
+      listing(7),
+    ];
+    expect(priceOf(listings, RATES)).toEqual({ amount: 7, currency: 'divine', sellers: 1 });
+    expect(priceOf(listings.slice(0, 4), RATES)).toBeNull();
+  });
+
+  it('takes the most frequent currency, unrounded, without rates', () => {
+    const listings = [...all('divine', 1), ...all('exalted', 2.5, 4)];
+    expect(priceOf(listings, NONE)).toEqual({ amount: 3.25, currency: 'exalted', sellers: 2 });
+    expect(priceOf([], NONE)).toBeNull();
+  });
+});

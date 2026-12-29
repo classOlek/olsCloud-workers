@@ -1,0 +1,337 @@
+import { describe, expect, it, vi } from 'vitest';
+import { getJson, MemoryObjectStore, putJson } from '../checkpoint/object-store.js';
+import { FakeClock } from '../rate-limit/clock.js';
+import type { HttpRequest, HttpResponse } from '../sources/types.js';
+import type { EngineAnswer } from './engine.js';
+import { runPriceChecks } from './price-checks.js';
+import { PublicError, withPublicErrors } from './public-error.js';
+import type { CheckResult } from './queue.js';
+
+const NOW = Date.parse('2026-12-29T12:00:00.000Z');
+const idAt = (minutesAgo: number): string =>
+  `${9_999_999_999_999 - (NOW - minutesAgo * 60_000)}-0123abcd`;
+const queueKey = (id: string) => `price-checks/queue/${id}.json`;
+const resultKey = (id: string) => `price-checks/results/${id}.json`;
+
+const SEARCH = {
+  query: { query: { type: 'Secret Bow' } },
+  filters: [],
+  unknownMods: ['Secret mod'],
+};
+const FOUND = { id: 'abc', total: 57, result: Array.from({ length: 30 }, (_, i) => `hash${i}`) };
+const LISTINGS = {
+  result: [
+    {
+      id: 'hash0',
+      listing: { price: { amount: 3, currency: 'exalted' }, account: { name: 'SecretSeller' } },
+    },
+    null, // sold meanwhile
+    {
+      id: 'hash2',
+      listing: { price: { amount: 5, currency: 'exalted' }, account: { name: 'Other' } },
+    },
+  ],
+};
+
+const json = (body: unknown, headers: Record<string, string> = {}, status = 200): HttpResponse => ({
+  status,
+  headers,
+  body: JSON.stringify(body),
+});
+const limits = (state: string) => ({
+  'x-rate-limit-rules': 'Ip',
+  'x-rate-limit-ip': '5:10:60,15:60:300',
+  'x-rate-limit-ip-state': state,
+});
+
+/** Answers in order; an Error is a failed connection. */
+function setup(...answers: (HttpResponse | Error)[]) {
+  const store = new MemoryObjectStore();
+  const clock = new FakeClock(NOW);
+  const requests: (HttpRequest & { at: number })[] = [];
+  const logs: string[] = [];
+  let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH });
+  let loaded = 0;
+  const dispose = vi.fn(async () => {});
+  return {
+    store,
+    clock,
+    requests,
+    logs,
+    dispose,
+    loaded: () => loaded,
+    engineSays: (answer: EngineAnswer) => (read = async () => answer),
+    queue: async (id: string, change: object = {}) => {
+      const check = {
+        id,
+        queuedAt: '2026-12-29T11:00:00.000Z',
+        by: 'secret@example.com',
+        source: { kind: 'web' },
+        league: 'Secret League',
+        name: 'Secret Name',
+        text: 'Secret text',
+        ...change,
+      };
+      const summary = { n: check.name, l: check.league, q: check.queuedAt, s: 'web', x: 'kept' };
+      await putJson(store, queueKey(id), check, false, {
+        summary: encodeURIComponent(JSON.stringify({ ...summary, st: 'queued' })),
+      });
+    },
+    result: (id: string) => getJson<CheckResult>(store, resultKey(id)),
+    summary: async (id: string) =>
+      JSON.parse(decodeURIComponent((await store.metadata(resultKey(id)))!['summary']!)) as object,
+    run: () =>
+      runPriceChecks(
+        { userAgent: 'test/1' },
+        {
+          clock,
+          store,
+          http: async (request) => {
+            requests.push({ ...request, at: (clock.now() - NOW) / 1000 });
+            const answer = answers[requests.length - 1];
+            if (answer === undefined) throw new Error('unexpected request');
+            if (answer instanceof Error) throw answer;
+            return answer;
+          },
+          log: (message) => logs.push(message),
+          loadEngine: async () => {
+            loaded += 1;
+            return { version: '1.0.104', read: () => read(), dispose };
+          },
+        },
+      ),
+  };
+}
+
+describe('runPriceChecks', () => {
+  it('searches, takes the ten cheapest, stores the result and removes the check', async () => {
+    const t = setup(json(FOUND), json(LISTINGS));
+    const id = idAt(60);
+    await t.queue(id);
+    expect(await t.run()).toEqual({ done: 1, failed: 0, waiting: 0, stopReason: 'empty' });
+
+    expect(t.requests).toEqual([
+      {
+        url: 'https://pathofexile2.com/api/trade/search/poe2/Secret%20League',
+        headers: {
+          'user-agent': 'test/1',
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(SEARCH.query),
+        timeoutMillis: 30_000,
+        at: 0,
+      },
+      {
+        url: `https://pathofexile2.com/api/trade/fetch/${FOUND.result.slice(0, 10).join(',')}?query=abc`,
+        headers: { 'user-agent': 'test/1', accept: 'application/json' },
+        timeoutMillis: 30_000,
+        at: 0,
+      },
+    ]);
+    expect(t.store.keys()).toEqual([resultKey(id)]);
+    expect(await t.result(id)).toEqual({
+      id,
+      queuedAt: '2026-12-29T11:00:00.000Z',
+      by: 'secret@example.com',
+      source: { kind: 'web' },
+      league: 'Secret League',
+      name: 'Secret Name',
+      text: 'Secret text',
+      checkedAt: '2026-12-29T12:00:00.000Z',
+      status: 'done',
+      error: null,
+      engine: '1.0.104',
+      search: SEARCH,
+      response: { searchId: 'abc', total: 57, listings: [LISTINGS.result[0], LISTINGS.result[2]] },
+      price: { amount: 4, currency: 'exalted', sellers: 2 },
+    });
+    expect(await t.summary(id)).toEqual({
+      n: 'Secret Name',
+      l: 'Secret League',
+      q: '2026-12-29T11:00:00.000Z',
+      s: 'web',
+      x: 'kept',
+      st: 'done',
+      c: '2026-12-29T12:00:00.000Z',
+      t: 57,
+      p: [4, 'exalted', 2],
+    });
+    expect(t.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('values the listings with the published rates of the league', async () => {
+    const t = setup(json(FOUND), json(LISTINGS));
+    await putJson(t.store, 'economy/Secret%20League.json', {
+      categories: {
+        exchange: { Currency: { core: { primary: 'divine', rates: { exalted: 2 } } } },
+      },
+    });
+    await t.queue(idAt(1));
+    await t.run();
+    expect((await t.result(idAt(1)))!.price).toEqual({ amount: 2, currency: 'divine', sellers: 2 });
+  });
+
+  it('takes the oldest first, loads the engine once and stops at an empty queue', async () => {
+    const nothing = json({ id: 'n', total: 0, result: [] });
+    const t = setup(nothing, nothing);
+    await t.queue(idAt(1), { league: 'new' });
+    await t.queue(idAt(9), { league: 'old' });
+    expect((await t.run()).done).toBe(2);
+    expect(t.requests.map(({ url }) => url.split('/').at(-1))).toEqual(['old', 'new']);
+    expect(t.loaded()).toBe(1);
+    expect(await t.result(idAt(1))).toMatchObject({
+      status: 'done',
+      response: { searchId: 'n', total: 0, listings: [] },
+      price: null,
+    });
+
+    const empty = setup();
+    expect((await empty.run()).stopReason).toBe('empty');
+    expect(empty.loaded()).toBe(0);
+  });
+
+  it('only removes a check that has a result', async () => {
+    const t = setup();
+    await t.queue(idAt(1));
+    await putJson(t.store, resultKey(idAt(1)), { kept: true });
+    expect(await t.run()).toMatchObject({ done: 0, failed: 0, waiting: 0 });
+    expect(await t.result(idAt(1))).toEqual({ kept: true });
+    expect(t.requests).toHaveLength(0);
+  });
+
+  it('fails without a request: unreadable for EE2, expired, or no check at all', async () => {
+    const t = setup();
+    t.engineSays({ ok: false, error: 'Exiled Exchange 2 does not know this item' });
+    await t.queue(idAt(1));
+    await t.queue(idAt(24 * 60 + 1));
+    await t.store.put(queueKey(idAt(5)), new TextEncoder().encode('{"text": Secret'));
+    expect(await t.run()).toMatchObject({ failed: 3, waiting: 0 });
+    expect(await t.result(idAt(1))).toMatchObject({
+      status: 'failed',
+      error: 'Exiled Exchange 2 does not know this item',
+      search: null,
+      response: null,
+      price: null,
+    });
+    expect((await t.result(idAt(24 * 60 + 1)))!.error).toBe('expired');
+    expect(await t.result(idAt(5))).toMatchObject({ status: 'failed', name: 'Unknown item' });
+    expect(await t.summary(idAt(5))).toMatchObject({ n: 'Unknown item', st: 'failed' });
+  });
+
+  describe('limits', () => {
+    it('goes on without a pause until a window is used up, then waits for that window', async () => {
+      const t = setup(
+        json(FOUND, limits('4:10:0,4:60:0')),
+        json(LISTINGS, limits('5:10:0,5:60:0')),
+      );
+      await t.queue(idAt(2));
+      await t.queue(idAt(1), { league: 'next' });
+      await t.run();
+      expect(t.requests.map(({ at }) => at).slice(0, 3)).toEqual([0, 0, 10]);
+      // The first result did not wait.
+      expect((await t.result(idAt(2)))!.checkedAt).toBe('2026-12-29T12:00:00.000Z');
+    });
+
+    it('waits after a 429 and asks again', async () => {
+      const t = setup(json({}, { 'retry-after': '42' }, 429), json(FOUND), json(LISTINGS));
+      await t.queue(idAt(1));
+      expect(await t.run()).toMatchObject({ done: 1, stopReason: 'empty' });
+      expect(t.requests.map(({ at }) => at)).toEqual([0, 42, 42]);
+    });
+
+    it('ends the run when the wait is longer than that, and leaves the check in the queue', async () => {
+      const t = setup(json({}, limits('15:60:1800'), 429));
+      await t.queue(idAt(1));
+      expect(await t.run()).toEqual({ done: 0, failed: 0, waiting: 1, stopReason: 'limit' });
+      // Nothing is saved about it.
+      expect(t.store.keys()).toEqual([queueKey(idAt(1))]);
+    });
+
+    it('ends after 15 minutes', async () => {
+      const slow = Array.from({ length: 40 }, () =>
+        json({ id: 'n', total: 0, result: [] }, { 'retry-after': '300' }),
+      );
+      const t = setup(...slow);
+      for (let i = 1; i <= 6; i += 1) await t.queue(idAt(i));
+      // They begin after 0, 5, 10 and 15 minutes.
+      expect(await t.run()).toEqual({ done: 4, failed: 0, waiting: 2, stopReason: 'time' });
+    });
+  });
+
+  it('tries three times without an answer, then this check failed', async () => {
+    const t = setup(new Error('Secret'), json({}, {}, 502), {
+      status: 200,
+      headers: {},
+      body: '<html>',
+    });
+    await t.queue(idAt(1));
+    expect(await t.run()).toMatchObject({ failed: 1, waiting: 0, stopReason: 'empty' });
+    expect(t.requests.map(({ at }) => at)).toEqual([0, 5, 10]);
+    expect(await t.result(idAt(1))).toMatchObject({
+      status: 'failed',
+      error: 'The trade site gave no usable answer in 3 tries (HTTP 200)',
+      search: SEARCH,
+    });
+  });
+
+  it('ends the run after a refusal', async () => {
+    const t = setup(json({}, {}, 403));
+    await t.queue(idAt(2));
+    await t.queue(idAt(1));
+    expect(await t.run()).toEqual({ done: 0, failed: 1, waiting: 1, stopReason: 'refused' });
+    expect((await t.result(idAt(2)))!.error).toBe('The trade site refused the request (403)');
+  });
+
+  it('keeps the site’s message of any other 4xx, cut to fit into the summary', async () => {
+    const message = '☠'.repeat(300);
+    const t = setup(json({ error: { code: 2, message } }, {}, 400));
+    await t.queue(idAt(1), { name: '弓'.repeat(100) });
+    await t.run();
+    expect((await t.result(idAt(1)))!.error).toContain(message);
+    const { summary } = (await t.store.metadata(resultKey(idAt(1))))!;
+    expect(summary!.length).toBeLessThanOrEqual(1_800);
+    expect(summary).toMatch(/^[\x21-\x7e]+$/);
+    expect(await t.summary(idAt(1))).toMatchObject({ e: expect.stringContaining('☠') });
+  });
+
+  it('logs nothing that is private', async () => {
+    const t = setup(
+      json(FOUND, limits('1:10:0,1:60:0')),
+      json(LISTINGS),
+      json({ error: { message: 'Secret message' } }, {}, 400),
+      new Error('Secret connection'),
+      json({}, {}, 403),
+    );
+    for (const minutes of [1, 2, 3]) await t.queue(idAt(minutes));
+    const summary = await t.run();
+    const log = [...t.logs, JSON.stringify(summary)].join('\n');
+    expect(t.requests).toHaveLength(5);
+    expect(log).toContain('search: HTTP 200; x-rate-limit-rules: Ip');
+    expect(log).not.toMatch(/secret|exalted|hash|pathofexile/i);
+  });
+});
+
+describe('withPublicErrors', () => {
+  const messageOf = (err: Error) =>
+    withPublicErrors(() => Promise.reject(err)).then(
+      () => '',
+      (caught: Error) => `${caught.stack} ${String(caught.cause)}`,
+    );
+
+  it('hides every message that was not written for everybody', async () => {
+    let quoted: Error | undefined;
+    try {
+      JSON.parse('Secret');
+    } catch (err) {
+      quoted = err as Error;
+    }
+    expect(quoted!.message).toContain('Secret');
+    expect(await messageOf(quoted!)).toContain('unexpected SyntaxError');
+    expect(await messageOf(quoted!)).not.toContain('Secret');
+    expect(await messageOf(Object.assign(new Error('x'), { name: 'Secret text' }))).not.toContain(
+      'Secret',
+    );
+    expect(await messageOf(new PublicError('no engine'))).toContain('no engine');
+  });
+});

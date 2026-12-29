@@ -12,7 +12,7 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
+├── .github/workflows/   # build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists, poe2-price-engine and poe2-price-checks), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
@@ -35,7 +35,7 @@ pathofexile2.com (`sources/poe2-website.ts`). PoE2 characters have no source: Po
 PoE1 characters. The snapshot commands therefore refuse PoE2. **Never point a PoE1 GGG endpoint at PoE2:** they
 ignore `realm=poe2` and answer 200 with PoE1 data.
 
-Only PoE2 has `trade-lists`: the trade site's filters and stats, stored unchanged at `poe2/trade/filters.json` and
+Only PoE2 has price checks (below) and `trade-lists`: the trade site's filters and stats, stored unchanged at `poe2/trade/filters.json` and
 `poe2/trade/stats.json` (`trade/trade-lists.ts`). It never retries. It refuses a list that lost more than half of its entries; if the
 site really shrank it, delete the stored file and run again. PoE1's site answers GitHub's runners with 403;
 do not work around that.
@@ -62,6 +62,25 @@ contract is `docs/plans/planner-data.md` in olsCloud-dashboard. Below `planner/`
 - PoE2's game files have no spawn weights, only required levels. Never publish anything there that looks like a weight.
 - The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
   item classes: a class that is missing there is left out.
+
+**Price checks** (PoE2 only, `collector/src/price-check/` and `collector/engine/`). A consumer queues the text of
+an item; Exiled Exchange 2 (EE2) turns it into a search, the trade site answers, and the result and a price are stored.
+Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, this worker deletes), `results/`, and
+`engine/` with the pointer `current.json`.
+
+- **This repository, its workflow logs, summaries, artifacts and issues are public.** Never print, commit or upload the
+  text or name of an item, a league, a price, a listing, a person or an error message that can hold one. Counts, HTTP
+  status codes, rate limit headers, waiting times, EE2's version and the id of a check are fine. Reasons go into the
+  result; what the commands print of an error is decided in `public-error.ts`. The workflows have no inputs.
+- EE2 is code of somebody else that updates itself. It never gets a secret: `poe2-price-engine` builds it in a job
+  without any, and it runs only through `runEngine`, in a process without environment, files or network (Node 25 or newer).
+- Limits are not predicted and not stored. A run waits when an answer says so, 15 minutes at most. Do not work around a
+  refusal (401, 403).
+- The newest release of EE2 is built and published by itself when it reads the items in `engine/samples.ts`. If it does
+  not, the old one stays. After a change in `collector/engine/`, raise `BUILDER_VERSION`. By hand:
+  `pnpm --filter @pou/collector run price-engine-build <EE2 checkout> <folder with the site's items.json and stats.json> <output.cjs>`,
+  after the install command for EE2 in the workflow.
+- `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
 
 **Settings and health (the dashboard's admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in

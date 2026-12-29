@@ -15,6 +15,8 @@
  *   status/<game>/active-config.json  coordinate
  *   status/<game>/crafting-data.json  crafting-data
  *   status/poe2/trade-lists.json      trade-lists
+ *   status/poe2/price-checks.json     price-checks
+ *   status/poe2/price-engine.json     price-engine-check, or price-engine-publish in the same workflow
  *   status/shared/storage.json        retention (the archive job)
  *
  * Writing a status never fails a run: the data it describes is already stored.
@@ -27,6 +29,8 @@ import {
   type CraftingSummary,
 } from '../crafting/crafting-data.js';
 import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
+import { PRICE_ENGINE_WORKER } from '../price-check/engine-release.js';
+import { PRICE_CHECKS_WORKER, type PriceChecksSummary } from '../price-check/price-checks.js';
 import type { RetentionSummary } from '../retention/retention.js';
 import type { BuildSummary } from '../run/build-roster.js';
 import { TRADE_LISTS_WORKER, type TradeListsSummary } from '../trade/trade-lists.js';
@@ -138,6 +142,21 @@ export function writeTradeListsStatus(
   return write(ctx, statusKey(TRADE_LISTS_WORKER, ctx.game), () =>
     summary.paused ? undefined : { filters: summary.filters, stats: summary.stats },
   );
+}
+
+/** Counts only. A run that finished no check is no result. */
+export function writePriceChecksStatus(
+  ctx: StatusContext,
+  { done, failed, waiting }: PriceChecksSummary,
+): Promise<void> {
+  return write(ctx, statusKey(PRICE_CHECKS_WORKER, ctx.game), () =>
+    done + failed === 0 ? undefined : { done, failed, waiting },
+  );
+}
+
+/** A run that found nothing new counts too: the engine is current. */
+export function writePriceEngineStatus(ctx: StatusContext, version: string): Promise<void> {
+  return write(ctx, statusKey(PRICE_ENGINE_WORKER, ctx.game), () => ({ version }));
 }
 
 /** A run that found nothing new counts too: the published data is current. */
