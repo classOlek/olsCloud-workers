@@ -84,6 +84,7 @@ env:
   COLLECTOR_MAX_TRANSFORM_ATTEMPTS: ${{ vars.COLLECTOR_MAX_TRANSFORM_ATTEMPTS }}
   COLLECTOR_RETENTION_BUDGET_BYTES: ${{ vars.COLLECTOR_RETENTION_BUDGET_BYTES }}
   COLLECTOR_ARCHIVE_ENABLED: ${{ vars.COLLECTOR_ARCHIVE_ENABLED }}
+  COLLECTOR_ARCHIVE_REPO: ${{ vars.COLLECTOR_ARCHIVE_REPO }}
   COLLECTOR_ARCHIVE_MAX_PER_RUN: ${{ vars.COLLECTOR_ARCHIVE_MAX_PER_RUN }}
 
 jobs:
@@ -219,8 +220,6 @@ jobs:
       - name: Archive & retention
         env:
           ARCHIVE_WRITE_TOKEN: ${{ secrets.ARCHIVE_WRITE_TOKEN }}
-          # owner/name. A secret, so that the public logs do not show it.
-          COLLECTOR_ARCHIVE_REPO: ${{ secrets.COLLECTOR_ARCHIVE_REPO }}
         run: pnpm --filter @pou/collector run retention
 
   # Failure alerting (Phase 4 #11): open or update a single pinned issue when

@@ -378,9 +378,7 @@ async function retention(config: CollectorConfig, run: Run): Promise<number> {
         ? {
             archive: {
               store: new GitHubArchiveStore({
-                // Not in the configuration: `coordinate` hands that on as a job output, and GitHub
-                // drops an output that contains a secret.
-                repo: requireEnv('COLLECTOR_ARCHIVE_REPO'),
+                repo: config.archiveRepo,
                 token: requireEnv('ARCHIVE_WRITE_TOKEN'),
               }),
               maxPerRun: config.archiveMaxPerRun,

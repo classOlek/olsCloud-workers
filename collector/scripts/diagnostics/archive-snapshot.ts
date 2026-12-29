@@ -7,7 +7,7 @@
  *   script = scripts/diagnostics/archive-snapshot.ts
  *   args   = (none) | --apply <league>/<snapshotId>
  *
- * Env (injected by the ClaudeDiagnostics workflow): R2_*, ARCHIVE_WRITE_TOKEN, COLLECTOR_ARCHIVE_REPO.
+ * Env (injected by the ClaudeDiagnostics workflow): R2_*, ARCHIVE_WRITE_TOKEN.
  */
 import type { ArchiveFile, IndexFile } from '@classolek/shared';
 import { INDEX_PATH, parseDetailKey, snapshotArchivePath } from '@classolek/shared';
@@ -15,6 +15,7 @@ import { archiveTables } from '../../src/archive/archiver.js';
 import { GitHubArchiveStore } from '../../src/archive/github-archive-store.js';
 import { getJson } from '../../src/checkpoint/object-store.js';
 import { S3ObjectStore } from '../../src/checkpoint/s3-store.js';
+import { loadConfig } from '../../src/config-file.js';
 import { systemClock } from '../../src/rate-limit/clock.js';
 
 function env(name: string): string {
@@ -24,7 +25,7 @@ function env(name: string): string {
 }
 
 async function main(): Promise<void> {
-  const repo = env('COLLECTOR_ARCHIVE_REPO');
+  const config = loadConfig();
   const objectStore = new S3ObjectStore({
     bucket: env('R2_BUCKET'),
     endpoint: env('R2_ENDPOINT'),
@@ -38,10 +39,10 @@ async function main(): Promise<void> {
   const token = process.env['ARCHIVE_WRITE_TOKEN']?.trim();
   console.log(`ARCHIVE_WRITE_TOKEN: ${token ? 'set' : 'NOT SET'}`);
   if (token) {
-    const res = await fetch(`https://api.github.com/repos/${repo}`, {
+    const res = await fetch(`https://api.github.com/repos/${config.archiveRepo}`, {
       headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'snapshot-archiver' },
     });
-    console.log(`GET the archive repository: ${res.status}`);
+    console.log(`GET ${config.archiveRepo}: ${res.status}`);
   }
 
   const detailInR2 = async (): Promise<Map<string, string[]>> => {
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
         clock: systemClock,
         objectStore,
         archiveStore: new GitHubArchiveStore({
-          repo,
+          repo: config.archiveRepo,
           token: env('ARCHIVE_WRITE_TOKEN'),
         }),
         log: console.log,

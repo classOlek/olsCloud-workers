@@ -57,7 +57,6 @@ jobs:
       COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
       # Write access to the archive repo's releases (archive-snapshot.ts).
       ARCHIVE_WRITE_TOKEN: ${{ secrets.ARCHIVE_WRITE_TOKEN }}
-      COLLECTOR_ARCHIVE_REPO: ${{ secrets.COLLECTOR_ARCHIVE_REPO }}
       # Supabase target (public, so repo variables) + service_role key (secret).
       # service_role bypasses RLS, so a diagnostic can read/probe the leagues
       # endpoint the same way a server-side job would.

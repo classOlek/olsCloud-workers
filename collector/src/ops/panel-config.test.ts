@@ -20,6 +20,7 @@ const base: CollectorConfig = parseConfig(
     treeUrl: 'https://example.test/tree-{version}.json',
     retentionBudgetBytes: 9_000_000_000,
     archiveEnabled: false,
+    archiveRepo: 'owner/archive',
     archiveMaxPerRun: 10,
   },
   {},

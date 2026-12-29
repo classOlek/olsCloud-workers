@@ -29,6 +29,7 @@ const base = {
   treeUrl: 'https://example.test/tree-{version}.json',
   retentionBudgetBytes: 9_000_000_000,
   archiveEnabled: false,
+  archiveRepo: 'owner/archive',
   archiveMaxPerRun: 10,
 };
 
@@ -56,6 +57,7 @@ describe('parseConfig', () => {
     expect(() => parseConfig(base, { COLLECTOR_ARCHIVE_ENABLED: 'yes' })).toThrow(
       /COLLECTOR_ARCHIVE_ENABLED/,
     );
+    expect(() => parseConfig(base, { COLLECTOR_ARCHIVE_REPO: 'no-owner' })).toThrow(/archiveRepo/);
   });
 
   it('rejects a non-numeric depth override', () => {

@@ -46,6 +46,8 @@ export interface CollectorConfig extends RunConfig {
    * Off = it stays in R2 and the bucket grows.
    */
   archiveEnabled: boolean;
+  /** owner/name of the repository whose releases hold the archive. */
+  archiveRepo: string;
   /** Most snapshots moved in one run (works off a backlog). */
   archiveMaxPerRun: number;
 }
@@ -69,7 +71,7 @@ const REQUIRED_NUMBERS: (keyof CollectorConfig)[] = [
 const ZERO_OK_NUMBERS: (keyof CollectorConfig)[] = ['earlyStopQuorum', 'collectCooldownMinutes'];
 
 /** String keys overridable from the environment alongside REQUIRED_NUMBERS. */
-const OVERRIDABLE_STRINGS: (keyof CollectorConfig)[] = ['league', 'treeUrl'];
+const OVERRIDABLE_STRINGS: (keyof CollectorConfig)[] = ['league', 'treeUrl', 'archiveRepo'];
 
 export type ConfigEnv = Record<string, string | undefined>;
 
@@ -164,6 +166,9 @@ export function parseConfig(
   }
   if (typeof cfg.archiveEnabled !== 'boolean') {
     throw new Error('config.archiveEnabled must be true or false');
+  }
+  if (typeof cfg.archiveRepo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(cfg.archiveRepo)) {
+    throw new Error('config.archiveRepo must be owner/name');
   }
   for (const key of REQUIRED_NUMBERS) {
     const value = cfg[key];
