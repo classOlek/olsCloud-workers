@@ -198,28 +198,15 @@ interface BaseBuild {
 export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
   const bases = new Map<string, BaseBuild>();
   const texts = textsByClass(input.translations);
-  for (const variants of Object.values(input.modsByBase)) {
-    for (const [signature, variant] of Object.entries(variants)) {
-      const items = variant.bases
-        .flatMap((id) => input.baseItems[id] ?? [])
-        .filter((item) => item.release_state === 'released' && item.name !== '');
-      const itemClass = items[0]?.item_class ?? '';
-      if (!Object.hasOwn(CLASSES, itemClass)) continue;
-      const tags = signature.split(',');
-      // Placeholders such as "Energy Blade". Jewels carry the tag although they drop.
-      if (tags.includes('not_for_sale') && itemClass !== 'Jewel') continue;
-
-      for (const [name, baseNames] of baseLabels(CLASSES[itemClass]!, tags, items)) {
-        const base = openBase(bases, itemClass, name);
-        for (const baseName of baseNames) base.baseNames.add(baseName);
-        for (const [pool, groups] of Object.entries(variant.mods)) {
-          const poolName = POOLS[pool];
-          if (poolName === undefined) continue;
-          for (const [group, names] of Object.entries(groups)) {
-            for (const internalName of Object.keys(names)) {
-              addTier(base, poolName, group, internalName, input, texts(itemClass));
-            }
-          }
+  for (const { itemClass, label, items, mods } of craftableBases(input)) {
+    const base = openBase(bases, itemClass, label);
+    for (const { name } of items) base.baseNames.add(name);
+    for (const [pool, groups] of Object.entries(mods)) {
+      const poolName = POOLS[pool];
+      if (poolName === undefined) continue;
+      for (const [group, names] of Object.entries(groups)) {
+        for (const internalName of Object.keys(names)) {
+          addTier(base, poolName, group, internalName, input, texts(itemClass));
         }
       }
     }
@@ -229,6 +216,54 @@ export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
     .sort((a, b) => a.rank - b.rank || ordinalIgnoreCase(a.label, b.label))
     .map((base) => finishBase(base, findStat));
 }
+
+interface BaseItem {
+  /** Metadata key. */
+  id: string;
+  name: string;
+}
+
+/** Each set of items with the same mods, with the class and the label of the base they belong to. */
+function* craftableBases({
+  modsByBase,
+  baseItems,
+}: Pick<Poe2CatalogInput, 'modsByBase' | 'baseItems'>): Generator<{
+  itemClass: string;
+  label: string;
+  items: BaseItem[];
+  mods: RepoeModsByBase[string][string]['mods'];
+}> {
+  for (const variants of Object.values(modsByBase)) {
+    for (const [signature, { bases, mods }] of Object.entries(variants)) {
+      const items = bases
+        .flatMap((id) => (baseItems[id] ? [{ id, ...baseItems[id] }] : []))
+        .filter((item) => item.release_state === 'released' && item.name !== '');
+      const itemClass = items[0]?.item_class ?? '';
+      if (!Object.hasOwn(CLASSES, itemClass)) continue;
+      const tags = signature.split(',');
+      // Placeholders such as "Energy Blade". Jewels carry the tag although they drop.
+      if (tags.includes('not_for_sale') && itemClass !== 'Jewel') continue;
+      for (const [label, own] of baseLabels(CLASSES[itemClass]!, tags, items)) {
+        yield { itemClass, label, items: own, mods };
+      }
+    }
+  }
+}
+
+/** Key of a base -> its items. */
+export function poe2BaseItems(
+  input: Pick<Poe2CatalogInput, 'modsByBase' | 'baseItems'>,
+): Map<string, BaseItem[]> {
+  const found = new Map<string, BaseItem[]>();
+  for (const { itemClass, label, items } of craftableBases(input)) {
+    const key = baseKey(itemClass, label);
+    found.set(key, [...(found.get(key) ?? []), ...items.map(({ id, name }) => ({ id, name }))]);
+  }
+  return found;
+}
+
+const baseKey = (itemClass: string, label: string): string =>
+  slug(`${CLASSES[itemClass]!.group}-${label}`);
 
 function textsByClass(
   files: Poe2CatalogInput['translations'],
@@ -241,24 +276,23 @@ function textsByClass(
   return (itemClass) => special.get(itemClass) ?? general;
 }
 
-/** The labels this signature's bases belong to, with the names of the bases. */
+/** The labels this signature's items belong to, with the items. */
 function baseLabels(
   itemClass: CraftableClass,
   tags: readonly string[],
-  items: readonly { name: string }[],
-): [string, string[]][] {
+  items: BaseItem[],
+): [string, BaseItem[]][] {
   const { label, variants, variantRequired } = itemClass;
-  if (variants === 'name') return items.map(({ name }) => [name, [name]]);
-  const names = items.map(({ name }) => name);
+  if (variants === 'name') return items.map((item) => [item.name, [item]]);
   const tag = Object.keys(variants ?? {}).find((candidate) => tags.includes(candidate));
-  if (tag === undefined) return variantRequired ? [] : [[label, names]];
+  if (tag === undefined) return variantRequired ? [] : [[label, items]];
   const suffix = variants![tag];
-  return [[suffix ? `${label} (${suffix})` : label, names]];
+  return [[suffix ? `${label} (${suffix})` : label, items]];
 }
 
 function openBase(bases: Map<string, BaseBuild>, itemClass: string, label: string): BaseBuild {
   const { group, variants } = CLASSES[itemClass]!;
-  const key = slug(`${group}-${label}`);
+  const key = baseKey(itemClass, label);
   let base = bases.get(key);
   if (!base) {
     const suffix = /\((.+)\)$/.exec(label)?.[1] ?? '';

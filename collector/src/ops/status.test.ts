@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, type OutcomeTally, type SnapshotManifest } from '@classolek/shared';
 import { MemoryObjectStore, getJson } from '../checkpoint/object-store.js';
+import type { ModWeightsSummary } from '../crafting/mod-weights.js';
 import { CraftingStepError, type CraftingSummary } from '../crafting/crafting-data.js';
 import {
   writeCraftingDataFailure,
   writeCraftingDataStatus,
+  writeModWeightsFailure,
+  writeModWeightsStatus,
   writeEconomyStatus,
   writeRosterStatus,
   writeSnapshotStatus,
@@ -182,6 +185,20 @@ describe('writeCraftingDataStatus', () => {
     await writeCraftingDataFailure(ctx, new Error('no'));
     expect(await read(ctx, 'crafting-data')).toEqual({
       lastFailure: { at: iso(0), runId: '42', step: null, error: 'no' },
+    });
+  });
+});
+
+describe('writeModWeightsStatus', () => {
+  it('keeps the last good result, and names only what is meant for everybody', async () => {
+    const { at } = setup();
+    await writeModWeightsStatus(at(0), { version: 'v1' } as ModWeightsSummary);
+    await writeModWeightsFailure(at(10), new Error('text of the source'));
+    expect(await read(at(0), 'mod-weights')).toEqual({
+      at: iso(0),
+      runId: '42',
+      version: 'v1',
+      lastFailure: { at: iso(10), runId: '42', error: 'unexpected Error' },
     });
   });
 });

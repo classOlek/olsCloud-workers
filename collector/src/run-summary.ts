@@ -19,6 +19,7 @@ import type { TransformSummary } from './transform/transform.js';
 import type { RetentionSummary } from './retention/retention.js';
 import { economyComplete, type EconomySummary } from './economy/poe-ninja.js';
 import type { CraftingSummary } from './crafting/crafting-data.js';
+import type { ModWeightsSummary } from './crafting/mod-weights.js';
 import type { TradeListsSummary } from './trade/trade-lists.js';
 import type { PriceChecksSummary } from './price-check/price-checks.js';
 
@@ -492,6 +493,24 @@ export function renderCraftingDataSummary(game: GameId, summary: CraftingSummary
     ].join('\n'),
     outputs: {},
     json: { kind: 'crafting_data', ...summary },
+  };
+}
+
+export function renderModWeightsSummary(summary: ModWeightsSummary): RenderedSummary {
+  const { version, versionBuiltAt, changed, patch, codeVersion, rulesOutdated, counts } = summary;
+  return {
+    markdown: [
+      '## PoE2 mod weights (estimated)',
+      '',
+      `Version ${version} of ${versionBuiltAt} for patch ${patch}, ${changed ? 'newly published' : 'nothing new'}.`,
+      '',
+      table(Object.keys(counts), [Object.values(counts)]),
+      ...(rulesOutdated
+        ? ['', `**The site's code changed** (${codeVersion}): compare the rules copied from it.`]
+        : []),
+    ].join('\n'),
+    outputs: {},
+    json: { kind: 'mod_weights', ...summary },
   };
 }
 

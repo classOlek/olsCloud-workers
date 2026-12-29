@@ -8,7 +8,7 @@ import { getJson, putJson, type ObjectStore } from '../checkpoint/object-store.j
 
 export const PLANNER_PREFIX = 'planner/';
 
-export type PlannerArea = 'catalogs' | 'icons';
+export type PlannerArea = 'catalogs' | 'icons' | 'mod-weights';
 
 export interface Pointer {
   version: string;

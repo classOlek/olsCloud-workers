@@ -12,7 +12,7 @@ to an S3-compatible object store (Cloudflare R2). Runs on free tiers
 ## Layout
 
 ```
-├── .github/workflows/   # build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists, poe2-price-engine and poe2-price-checks), crafting-data + poe2-crafting-data (the planner's catalogs and icons), claude-diagnostics
+├── .github/workflows/   # build-roster (roster + trigger-snapshot), new-snapshot (idle-gated seed), snapshot (collect), economy-poe-ninja (hourly poe.ninja cache), poe2-* (the same for PoE2, plus the six-hourly poe2-trade-lists, poe2-price-engine and poe2-price-checks), crafting-data + poe2-crafting-data (the planner's catalogs and icons), poe2-mod-weights (estimated weights, by hand), claude-diagnostics
 ├── collector/           # TypeScript: coordinate / work / finalize + transform
 ├── shared/              # data contracts (SCHEMA_VERSION, R2 key layout, schema)
 └── config/              # PoE1: collector.json + leagues.json (league → tree version); PoE2: poe2.json
@@ -48,6 +48,7 @@ consumers rely on the format, so it changes only together with them. Below `plan
 | `catalogs/`, `icons/`, `build-state.json` | this command |
 | `inputs/` (PoE1's trade stats, the game's mod table) | the consumer |
 | `solver-catalogs/` (PoE1) | the publisher of the solver |
+| `mod-weights/` (PoE2) | `mod-weights`, below |
 
 - A version is named after its content and never changes. The pointer `current.json` is written last. Only the current and
   the previous version stay. All versions share the images in `icons/art/`.
@@ -58,9 +59,27 @@ consumers rely on the format, so it changes only together with them. Below `plan
 - The consumers find a mod on an item by its `statId`, so `statId` must stay what they build. The rule for the names is in
   `stat-name.ts`; the game's own mod table wins over it. After a change to the PoE1 tree, run
   `scripts/check-poe1-parity.ts <reference folder>`: it must say "the same bytes".
-- PoE2's game files have no spawn weights, only required levels. Never publish anything there that looks like a weight.
+- PoE2's game files have no spawn weights, only required levels. Never publish anything in `catalogs/` that looks like a weight.
+  Estimates have one place, `mod-weights/`, and always say `estimated`.
 - The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
   item classes: a class that is missing there is left out.
+
+**Mod weights** (`mod-weights`, PoE2 only, `crafting/mod-weights.ts` and `coe-data.ts`). The community's estimated spawn weights from
+Craft of Exile (CoE), with its essences, emotions, omens and crafting methods, joined to the current catalog by the mods' internal names. One
+file, `poe2/planner/mod-weights/<version>/mod-weights.json`, and `current.json`; the current and the previous version stay.
+
+- Started by hand, after `crafting-data`. One request for the page; the data is fetched only when its version, the site's code, our
+  catalog, RePoE's files (by etag) or `BUILDER_VERSION` changed. Never a retry, and a refusal ends the run. Do not work around one.
+- CoE's data is not ours: it is parsed, never executed, and never committed, printed or uploaded as an artifact. Tests use invented data.
+  Its mod ids change with every patch, so never store them.
+- **An unknown weight has no number** (`known: false`, or the list `unknown`). CoE puts 1 or 1000 there, and that must not look like a weight.
+- Grasping Mail rolls other mods with other weights than its base. It is in `variants` with `supported: false`: a consumer must refuse it.
+- It refuses to publish when less than 98 % of the equipment's mods have a weight or all of a base have the same, when families differ from the game files, at an unknown kind
+  of mod or a weight by tag, and against the current version when over 25 % of the weights changed or over 20 % of something is gone.
+  If only the last two are true and right, start the workflow again with `accept_changes`.
+- A few rules are in CoE's code and not in its data. They are copied by hand (`coe-data.ts`, `RULES`); until
+  `RULES_CODE_VERSION` is the site's version, every run, its summary and the status say `rulesOutdated`. Compare the rules, then change it.
+- A new prefix in R2 is of use to the consumer only after its reader allows it.
 
 **Price checks** (PoE2 only, `collector/src/price-check/` and `collector/engine/`). A consumer queues the text of
 an item; Exiled Exchange 2 (EE2) turns it into a search, the trade site answers, and the result and a price are stored.

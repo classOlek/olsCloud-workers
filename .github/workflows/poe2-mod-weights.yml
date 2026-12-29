@@ -1,0 +1,84 @@
+name: POE2 MOD WEIGHTS
+
+# Joins the community's estimated spawn weights, as Craft of Exile uses them, to our PoE2 catalog and
+# stores them below poe2/planner/mod-weights/ in R2. Started by hand, after a patch or when the site
+# has new data. A run without anything new ends after one small request.
+on:
+  workflow_dispatch:
+    inputs:
+      accept_changes:
+        description: 'Publish even if a quarter of the weights changed or a fifth of the data is gone'
+        type: boolean
+        default: false
+
+concurrency:
+  group: poe2-mod-weights
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  COLLECTOR_GAME: poe2
+  R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  # For the User-Agent. The collector throws without it.
+  COLLECTOR_CONTACT_EMAIL: ${{ secrets.COLLECTOR_CONTACT_EMAIL }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Do not add a retry: a refusal is an answer.
+      - name: Build the mod weights
+        env:
+          MOD_WEIGHTS_ACCEPT_CHANGES: ${{ inputs.accept_changes }}
+        run: pnpm --filter @pou/collector run mod-weights
+
+  # One open issue per title. No other workflow uses this title.
+  alert:
+    needs: [build]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Alert on failure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="PoE2 mod weights not updated"
+          LABEL="collector-alert"
+          gh label create "$LABEL" --repo "${{ github.repository }}" --color B60205 --description "Snapshot collector failures" 2>/dev/null || true
+          BODY="A POE2 MOD WEIGHTS run failed.
+
+          - Run: $RUN_URL
+          - Commit: ${{ github.sha }}
+          - When: $(date -u +%FT%TZ)
+
+          The log of the step 'Build the mod weights' gives the reason. The last good version stays published. Do not repeat a run that the site refused."
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --label "$LABEL" --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --label "$LABEL" --body "$BODY"
+          fi

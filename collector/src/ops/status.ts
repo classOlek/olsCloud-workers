@@ -14,6 +14,7 @@
  *   status/<game>/leagues.json        leagues-status (refresh-leagues workflow)
  *   status/<game>/active-config.json  coordinate
  *   status/<game>/crafting-data.json  crafting-data
+ *   status/poe2/mod-weights.json      mod-weights
  *   status/poe2/trade-lists.json      trade-lists
  *   status/poe2/price-checks.json     price-checks
  *   status/poe2/price-engine.json     price-engine-check, or price-engine-publish in the same workflow
@@ -28,6 +29,7 @@ import {
   CraftingStepError,
   type CraftingSummary,
 } from '../crafting/crafting-data.js';
+import { MOD_WEIGHTS_WORKER, type ModWeightsSummary } from '../crafting/mod-weights.js';
 import { economyComplete, type EconomySummary } from '../economy/poe-ninja.js';
 import { PRICE_ENGINE_WORKER } from '../price-check/engine-release.js';
 import { publicReason } from '../price-check/public-error.js';
@@ -169,9 +171,28 @@ export function writeCraftingDataStatus(
   return write(ctx, statusKey(CRAFTING_DATA_WORKER, ctx.game), () => summary);
 }
 
-/** Adds the failure to what the last good run wrote. The next good run removes it. */
 export function writeCraftingDataFailure(ctx: StatusContext, error: unknown): Promise<void> {
-  const key = statusKey(CRAFTING_DATA_WORKER, ctx.game);
+  return writeFailure(ctx, CRAFTING_DATA_WORKER, {
+    step: error instanceof CraftingStepError ? error.step : null,
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+/** A run that found nothing new counts too: the published file is current. */
+export function writeModWeightsStatus(
+  ctx: StatusContext,
+  summary: ModWeightsSummary,
+): Promise<void> {
+  return write(ctx, statusKey(MOD_WEIGHTS_WORKER, ctx.game), () => summary);
+}
+
+export function writeModWeightsFailure(ctx: StatusContext, error: unknown): Promise<void> {
+  return writeFailure(ctx, MOD_WEIGHTS_WORKER, { error: publicReason(error) });
+}
+
+/** Adds the failure to what the last good run wrote. The next good run removes it. */
+function writeFailure(ctx: StatusContext, worker: string, failure: object): Promise<void> {
+  const key = statusKey(worker, ctx.game);
   return write(ctx, key, async (now) => {
     const before = await getJson<{ at: string; runId: string }>(ctx.store, key);
     return {
@@ -182,8 +203,7 @@ export function writeCraftingDataFailure(ctx: StatusContext, error: unknown): Pr
       lastFailure: {
         at: now,
         runId: ctx.runId,
-        step: error instanceof CraftingStepError ? error.step : null,
-        error: error instanceof Error ? error.message : String(error),
+        ...failure,
       },
     };
   });

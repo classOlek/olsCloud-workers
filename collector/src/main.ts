@@ -44,6 +44,8 @@
  *   crafting-data — the CRAFTING DATA workflows (both games): build the planner's
  *                bases, mod pools and icons from public files and publish them
  *                below planner/. No GGG request.
+ *   mod-weights — the POE2 MOD WEIGHTS workflow (by hand, PoE2 only): join Craft of
+ *                Exile's estimated weights to the catalog and publish them as one file.
  *   price-checks — the POE2 PRICE CHECKS workflow (PoE2 only): work through the
  *                queue of items to price on the trade site.
  *   price-engine-check, price-engine-publish — the POE2 PRICE ENGINE workflow
@@ -87,6 +89,7 @@ import { EconomyCollector, fetchTrackedLeagues } from './economy/poe-ninja.js';
 import { fetchEconomyLeagues, restrictToTracked } from './economy/leagues-source.js';
 import { collectTradeLists } from './trade/trade-lists.js';
 import { buildCraftingData } from './crafting/crafting-data.js';
+import { buildModWeights } from './crafting/mod-weights.js';
 import {
   isEngineCurrent,
   publishEngine,
@@ -109,6 +112,8 @@ import {
   writeCraftingDataStatus,
   writeEconomyStatus,
   writeLeaguesStatus,
+  writeModWeightsFailure,
+  writeModWeightsStatus,
   writePriceChecksStatus,
   writePriceEngineStatus,
   writeRosterStatus,
@@ -131,6 +136,7 @@ import {
   renderCreateSummary,
   renderEconomySummary,
   renderFinalizeSummary,
+  renderModWeightsSummary,
   renderPriceChecksSummary,
   renderPriceEngineCheck,
   renderRetentionSummary,
@@ -490,6 +496,32 @@ async function craftingData(run: Run): Promise<number> {
   }
 }
 
+/** Its log is public and the data is somebody else's, so it prints only counts and versions. */
+const modWeights = (run: Run): Promise<number> =>
+  withPublicErrors(async () => {
+    try {
+      const summary = await buildModWeights(
+        {
+          userAgent: buildUserAgent(),
+          acceptChanges: process.env['MOD_WEIGHTS_ACCEPT_CHANGES'] === 'true',
+        },
+        {
+          clock: systemClock,
+          http: createFetchHttpClient(),
+          web: createWeb(buildUserAgent(), systemClock),
+          store: run.store,
+          log: (message) => console.log(`[mod-weights] ${message}`),
+        },
+      );
+      emitSummary(renderModWeightsSummary(summary));
+      await writeModWeightsStatus(statusContext(run), summary);
+      return 0;
+    } catch (err) {
+      await writeModWeightsFailure(statusContext(run), err);
+      throw err;
+    }
+  });
+
 /** Its log is public: see `price-check/price-checks.ts`. */
 const priceChecks = (run: Run): Promise<number> =>
   withPublicErrors(async () => {
@@ -561,6 +593,7 @@ const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
   'crafting-data': craftingData,
   economy,
   'leagues-status': leaguesStatus,
+  'mod-weights': modWeights,
   'price-checks': priceChecks,
   'price-engine-check': priceEngineCheck,
   'price-engine-publish': priceEnginePublish,
@@ -568,6 +601,7 @@ const PLAIN_HANDLERS: Record<string, (run: Run) => Promise<number>> = {
 };
 
 const ONLY_POE2_COMMANDS: readonly string[] = [
+  'mod-weights',
   'price-checks',
   'price-engine-check',
   'price-engine-publish',

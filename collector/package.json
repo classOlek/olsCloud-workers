@@ -20,6 +20,7 @@
     "leagues-status": "tsx src/main.ts leagues-status",
     "trade-lists": "tsx src/main.ts trade-lists",
     "crafting-data": "tsx src/main.ts crafting-data",
+    "mod-weights": "tsx src/main.ts mod-weights",
     "price-checks": "tsx src/main.ts price-checks",
     "price-engine-check": "tsx src/main.ts price-engine-check",
     "price-engine-build": "tsx engine/build.ts",
