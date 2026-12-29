@@ -3,7 +3,7 @@
  * Ctrl+Alt+C. The expectations are loose, so that EE2 can improve its choice of filters; one that fails
  * keeps the old engine in use until somebody has looked at it.
  */
-import type { EngineAnswer, EngineSearch } from '../src/price-check/engine.js';
+import type { EngineAnswer, EngineSearch, NinjaEntry } from '../src/price-check/engine.js';
 
 export interface Sample {
   name: string;
@@ -18,9 +18,11 @@ interface Expected {
   /** The text of a filter that must be there. */
   filter: string;
   enabled: boolean;
+  /** The entry of poe.ninja, if the item has one there. */
+  ninja?: NinjaEntry;
 }
 
-function search({ inQuery, filter, enabled }: Expected): Sample['problem'] {
+function search({ inQuery, filter, enabled, ninja }: Expected): Sample['problem'] {
   return (answer) => {
     if (!answer.ok) return answer.error;
     const { query, filters, unknownMods }: EngineSearch = answer.search;
@@ -33,6 +35,9 @@ function search({ inQuery, filter, enabled }: Expected): Sample['problem'] {
     const found = filters.find(({ text }) => text.trim() === filter);
     if (!found) return `no filter "${filter}" in ${filters.map(({ text }) => text).join(' | ')}`;
     if (found.enabled !== enabled) return `"${filter}" is ${enabled ? 'off' : 'on'}`;
+    if (ninja && JSON.stringify(answer.ninja) !== JSON.stringify(ninja)) {
+      return `the entry of poe.ninja is ${JSON.stringify(answer.ninja)}`;
+    }
     return null;
   };
 }
@@ -144,6 +149,7 @@ Item Level: 79
       inQuery: ['"name":"The Eternal Spark"', '"type":"Crystal Focus"'],
       filter: '#% to Lightning Resistance',
       enabled: true,
+      ninja: { ns: 'UNIQUE', name: 'The Eternal Spark', variant: 'Crystal Focus' },
     }),
     text: `Item Class: Foci
 Rarity: Unique
@@ -214,6 +220,7 @@ Can be used in a Map Device, allowing you to enter a Map. Waystones can only be 
       inQuery: ['Delirium Tablet'],
       filter: '#% increased Pack Size',
       enabled: true,
+      ninja: { ns: 'ITEM', name: 'Delirium Tablet', variant: 'Magic' },
     }),
     text: `Item Class: Tablet
 Rarity: Magic

@@ -41,6 +41,13 @@ declare module '@/web/price-check/filters/create-presets' {
   ): { presets: FilterPreset[]; active: string };
 }
 
+declare module '@/web/price-check/trends/getDetailsId' {
+  import type { ParsedItem } from '@/parser';
+  export function getDetailsId(
+    item: ParsedItem,
+  ): { ns: string; name: string; variant: string | undefined } | undefined;
+}
+
 declare module '@/web/price-check/trade/common' {
   import type { ParsedItem } from '@/parser';
   import type { StatFilter } from '@/web/price-check/filters/create-presets';

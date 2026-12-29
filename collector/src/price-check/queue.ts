@@ -4,7 +4,7 @@
  */
 import { listKeys, type ObjectStore } from '../checkpoint/object-store.js';
 import type { EngineSearch } from './engine.js';
-import type { Price } from './price.js';
+import type { Amount, Price } from './price.js';
 
 const QUEUE_PREFIX = 'price-checks/queue/';
 const RESULTS_PREFIX = 'price-checks/results/';
@@ -42,7 +42,10 @@ export interface CheckOutcome {
   engine: string | null;
   search: EngineSearch | null;
   response: { searchId: string; total: number; listings: object[] } | null;
+  /** What the listings say. */
   price: Price | null;
+  /** What poe.ninja says about an item of this name. */
+  estimate: Amount | null;
 }
 
 export type CheckResult = Omit<QueuedCheck, 'search'> & CheckOutcome & { checkedAt: string };
@@ -152,13 +155,13 @@ function targetOf(value: unknown): Pick<QueuedCheck, 'target'> {
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;
 
-const NOTHING = { search: null, response: null, price: null } as const;
+const NOTHING = { search: null, response: null, price: null, estimate: null } as const;
 
 /**
  * What a list shows of the result, so that nobody has to read each object for it. R2 takes 2 KB of
  * metadata, ASCII only.
  */
-function summaryOf({ source, response, price, ...result }: CheckResult): string {
+function summaryOf({ source, response, price, estimate, ...result }: CheckResult): string {
   const summary = {
     n: cut(result.name, 100),
     l: cut(result.league, 60),
@@ -169,7 +172,10 @@ function summaryOf({ source, response, price, ...result }: CheckResult): string 
     st: result.status,
     ...(result.error === null ? {} : { e: cut(result.error, MAX_ERROR_LENGTH) }),
     ...(response ? { t: response.total } : {}),
-    ...(price ? { p: [price.amount, cut(price.currency, 30), price.sellers] } : {}),
+    ...(price
+      ? { p: [price.amount, cut(price.currency, 30), price.sellers, price.agreed ? 1 : 0] }
+      : {}),
+    ...(estimate ? { g: [estimate.amount, cut(estimate.currency, 30)] } : {}),
   };
   const encode = () => encodeURIComponent(JSON.stringify(summary));
   // The least important text gets shorter first.

@@ -12,7 +12,8 @@ import type { Clock } from '../rate-limit/clock.js';
 import type { HttpClient } from '../sources/types.js';
 import { saveBasePrice } from './base-prices.js';
 import { loadEngine, type Engine, type EngineSearch } from './engine.js';
-import { priceOf, ratesOf, type Rates } from './price.js';
+import { estimateOf } from './estimate.js';
+import { priceOf, ratesOf, type Amount, type Rates } from './price.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
 import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
 
@@ -41,7 +42,18 @@ export interface PriceChecksSummary {
   stopReason: 'empty' | 'time' | 'limit' | 'refused';
 }
 
-const FAILED = { status: 'failed', response: null, price: null } as const;
+const FAILED = {
+  status: 'failed',
+  response: null,
+  price: null,
+  estimate: null,
+} as const;
+
+/** What is published about a league. */
+interface Economy {
+  file: EconomySnapshotFile | null;
+  rates: Rates;
+}
 
 export async function runPriceChecks(
   config: { userAgent: string },
@@ -51,7 +63,7 @@ export async function runPriceChecks(
   const deadline = clock.now() + MAX_RUN_MILLIS;
   const queue = new CheckQueue(store);
   const site = new TradeSite({ ...config, deadline }, deps);
-  const rates = new Map<string, Rates>();
+  const economies = new Map<string, Economy>();
   let engine: Engine | undefined;
   let refused = false;
   const counts = { done: 0, failed: 0 };
@@ -99,25 +111,36 @@ export async function runPriceChecks(
     }
     // One with its own search does not need the engine, and must not fail without it.
     if (check.search === undefined) engine ??= await (deps.loadEngine ?? loadEngine)(store);
-    return work(check, await ratesFor(check.league));
+    return work(check, await economyOf(check.league));
   }
 
   /** Whatever goes wrong here would go wrong again in the next run, so it is a result. */
-  async function work(check: QueuedCheck, known: Rates): Promise<CheckOutcome | 'limit'> {
+  async function work(
+    check: QueuedCheck,
+    { file, rates }: Economy,
+  ): Promise<CheckOutcome | 'limit'> {
     let search: EngineSearch | null = check.search ?? null;
+    let estimate: Amount | null = null;
     const version = search === null ? engine!.version : null;
-    const failed = (error: string): CheckOutcome => ({ ...FAILED, error, engine: version, search });
+    const failed = (error: string): CheckOutcome => ({
+      ...FAILED,
+      error,
+      engine: version,
+      search,
+      estimate,
+    });
     try {
       if (search === null) {
         const answer = await engine!.read(check.text, check.league);
         if (!answer.ok) return failed(answer.error);
         search = answer.search;
+        estimate = estimateOf(answer.ninja, file, rates);
       }
       const found = await site.search(search.query, check.league);
       const listings = await site.listings(found);
-      const price = priceOf(listings, known);
+      const price = priceOf(listings, rates);
       const response = { searchId: found.searchId, total: found.total, listings };
-      return { status: 'done', error: null, engine: version, search, response, price };
+      return { status: 'done', error: null, engine: version, search, response, price, estimate };
     } catch (err) {
       if (err instanceof WaitTooLongError) return 'limit';
       refused = err instanceof RefusedError;
@@ -125,21 +148,22 @@ export async function runPriceChecks(
     }
   }
 
-  /** Empty for a league without published prices that can be read. */
-  async function ratesFor(league: string): Promise<Rates> {
-    let known = rates.get(league);
-    if (!known) {
-      known = parseRates(await store.get(economyPath(league)));
-      rates.set(league, known);
+  async function economyOf(league: string): Promise<Economy> {
+    let economy = economies.get(league);
+    if (!economy) {
+      economy = parseEconomy(await store.get(economyPath(league)));
+      economies.set(league, economy);
     }
-    return known;
+    return economy;
   }
 }
 
-function parseRates(bytes: Uint8Array | undefined): Rates {
+/** Empty for a league without published prices that can be read. */
+function parseEconomy(bytes: Uint8Array | undefined): Economy {
   try {
-    return ratesOf(JSON.parse(new TextDecoder().decode(bytes)) as EconomySnapshotFile);
+    const file = JSON.parse(new TextDecoder().decode(bytes)) as EconomySnapshotFile;
+    return { file, rates: ratesOf(file) };
   } catch {
-    return new Map();
+    return { file: null, rates: new Map() };
   }
 }
