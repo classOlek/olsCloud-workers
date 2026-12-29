@@ -9,11 +9,12 @@ import './quiet.js';
 import { readFileSync } from 'node:fs';
 import { binaries, texts } from 'embedded-data';
 import { init } from '@/assets/data';
-import { parseClipboard } from '@/parser';
+import { parseClipboard, type ParsedItem } from '@/parser';
 import { createPresets, type FilterPreset } from '@/web/price-check/filters/create-presets';
 import { apiToSatisfySearch } from '@/web/price-check/trade/common';
 import { createTradeRequest } from '@/web/price-check/trade/pathofexile-trade';
-import type { EngineAnswer } from '../src/price-check/engine.js';
+import { getDetailsId } from '@/web/price-check/trends/getDetailsId';
+import type { EngineAnswer, NinjaEntry } from '../src/price-check/engine.js';
 import { PRICE_CHECK_SETTINGS } from './ee2-config.js';
 
 /** What EE2 says went wrong is a key of its translations. */
@@ -76,7 +77,17 @@ async function searchFor(text: string, league: string): Promise<EngineAnswer> {
       })),
       unknownMods: item.unknownModifiers.map((mod) => mod.text),
     },
+    ninja: ninjaEntryOf(item),
   };
+}
+
+function ninjaEntryOf(item: ParsedItem): NinjaEntry | null {
+  try {
+    const entry = getDetailsId(item);
+    return entry ? { ns: entry.ns, name: entry.name, variant: entry.variant ?? null } : null;
+  } catch {
+    return null;
+  }
 }
 
 async function answer(): Promise<EngineAnswer> {

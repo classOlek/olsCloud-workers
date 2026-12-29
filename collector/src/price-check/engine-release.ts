@@ -14,7 +14,7 @@ import { PublicError } from './public-error.js';
 export const PRICE_ENGINE_WORKER = 'price-engine';
 
 /** Raise it after a change in `collector/engine/`, or the next run finds nothing to do. */
-export const BUILDER_VERSION = 1;
+export const BUILDER_VERSION = 2;
 
 /** Below the game's prefix. */
 interface StoreDeps {

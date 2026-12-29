@@ -4,7 +4,7 @@
  */
 import { listKeys, type ObjectStore } from '../checkpoint/object-store.js';
 import type { EngineSearch } from './engine.js';
-import type { Price } from './price.js';
+import type { Amount, Price } from './price.js';
 
 const QUEUE_PREFIX = 'price-checks/queue/';
 const RESULTS_PREFIX = 'price-checks/results/';
@@ -26,7 +26,12 @@ export interface QueuedCheck {
   source: Source | null;
   league: string;
   name: string;
+  /** Empty when the check has a search. */
   text: string;
+  /** Made by the consumer. Then there is no item to read. */
+  search?: EngineSearch;
+  /** The row of a price list that gets the price too. */
+  target?: { base: string; row: string };
 }
 
 export interface CheckOutcome {
@@ -37,10 +42,15 @@ export interface CheckOutcome {
   engine: string | null;
   search: EngineSearch | null;
   response: { searchId: string; total: number; listings: object[] } | null;
+  /** The cheapest listing, as its seller asks. */
+  minimum: Amount | null;
+  /** What the sellers agree on. */
   price: Price | null;
+  /** What poe.ninja says about an item of this name. */
+  estimate: Amount | null;
 }
 
-export type CheckResult = QueuedCheck & CheckOutcome & { checkedAt: string };
+export type CheckResult = Omit<QueuedCheck, 'search'> & CheckOutcome & { checkedAt: string };
 
 export const queuedTime = (id: string): number => 9_999_999_999_999 - Number(ID.exec(id)![1]);
 
@@ -80,7 +90,13 @@ export class CheckQueue {
       league: cut(textOr('', stored['league']), 80),
       name: textOr('Unknown item', stored['name']),
       text: textOr('', stored['text']),
+      ...searchOf(stored['search']),
+      ...targetOf(stored['target']),
     };
+  }
+
+  async isWaiting(id: string): Promise<boolean> {
+    return (await this.store.metadata(queueKey(id))) !== undefined;
   }
 
   async hasResult(id: string): Promise<boolean> {
@@ -107,7 +123,7 @@ export class CheckQueue {
       body = JSON.stringify(result);
     }
     const summary = summaryOf(result);
-    if ((await this.store.metadata(queueKey(check.id))) === undefined) return 'canceled';
+    if (!(await this.isWaiting(check.id))) return 'canceled';
     await this.store.put(resultKey(check.id), new TextEncoder().encode(body), { summary });
     return result.status;
   }
@@ -117,16 +133,43 @@ export class CheckQueue {
   }
 }
 
+function searchOf(value: unknown): Pick<QueuedCheck, 'search'> {
+  const { query, filters, unknownMods } = asObject(value);
+  if (typeof query !== 'object' || query === null) return {};
+  const list = (entries: unknown) => (Array.isArray(entries) ? entries : []);
+  return {
+    search: {
+      query: asObject(query),
+      filters: list(filters) as EngineSearch['filters'],
+      unknownMods: list(unknownMods) as string[],
+    },
+  };
+}
+
+/** `base` becomes a part of a key. */
+function targetOf(value: unknown): Pick<QueuedCheck, 'target'> {
+  const { base, row } = asObject(value);
+  return typeof base === 'string' && /^[\w-]{1,64}$/.test(base) && typeof row === 'string'
+    ? { target: { base, row } }
+    : {};
+}
+
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;
 
-const NOTHING = { search: null, response: null, price: null } as const;
+const NOTHING = {
+  search: null,
+  response: null,
+  minimum: null,
+  price: null,
+  estimate: null,
+} as const;
 
 /**
  * What a list shows of the result, so that nobody has to read each object for it. R2 takes 2 KB of
  * metadata, ASCII only.
  */
-function summaryOf({ source, response, price, ...result }: CheckResult): string {
+function summaryOf({ source, response, minimum, price, estimate, ...result }: CheckResult): string {
   const summary = {
     n: cut(result.name, 100),
     l: cut(result.league, 60),
@@ -137,7 +180,11 @@ function summaryOf({ source, response, price, ...result }: CheckResult): string 
     st: result.status,
     ...(result.error === null ? {} : { e: cut(result.error, MAX_ERROR_LENGTH) }),
     ...(response ? { t: response.total } : {}),
-    ...(price ? { p: [price.amount, cut(price.currency, 30), price.sellers] } : {}),
+    ...(price
+      ? { p: [price.amount, cut(price.currency, 30), price.sellers, price.agreed ? 1 : 0] }
+      : {}),
+    ...(estimate ? { g: [estimate.amount, cut(estimate.currency, 30)] } : {}),
+    ...(minimum ? { m: [minimum.amount, cut(minimum.currency, 30)] } : {}),
   };
   const encode = () => encodeURIComponent(JSON.stringify(summary));
   // The least important text gets shorter first.

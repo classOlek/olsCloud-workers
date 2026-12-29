@@ -125,7 +125,7 @@ export class Poe2StatText {
       );
       if (!form) continue;
       const wordings = [form, ...entry.English].map((f) => withoutMarkup(template(f)));
-      parts.push({ statIds: entry.ids, wordings });
+      parts.push({ statIds: entry.ids, wordings, range: averageRange(form, entry, byId) });
       range ??= firstRange(form, entry, byId);
     }
     const own = parts.map(({ wordings }) => wordings[0]!);
@@ -139,8 +139,33 @@ function firstRange(
   byId: ReadonlyMap<string, RepoeStat>,
 ): Poe2Line['range'] {
   const first = [...form.string.matchAll(PLACEHOLDER)][0];
-  if (!first) return null;
-  const index = Number(first[1] || 0);
+  return first ? rangeAt(Number(first[1] || 0), form, entry, byId) : null;
+}
+
+/** Over all numbers of the text. One such as "an additional bolt" has none, but its stat has a value. */
+function averageRange(
+  form: RepoeTranslationForm,
+  entry: RepoeTranslation,
+  byId: ReadonlyMap<string, RepoeStat>,
+): Poe2Line['range'] {
+  const indexes = [...form.string.matchAll(PLACEHOLDER)].map(([, digits]) => Number(digits || 0));
+  if (indexes.length === 0 && entry.ids.length === 1) indexes.push(0);
+  const ranges = indexes.map((index) => rangeAt(index, form, entry, byId));
+  if (ranges.length === 0 || !ranges.every((range) => range !== null)) return null;
+  const average = (values: number[]) =>
+    Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100;
+  return {
+    min: average(ranges.map(({ min }) => min)),
+    max: average(ranges.map(({ max }) => max)),
+  };
+}
+
+function rangeAt(
+  index: number,
+  form: RepoeTranslationForm,
+  entry: RepoeTranslation,
+  byId: ReadonlyMap<string, RepoeStat>,
+): Poe2Line['range'] {
   const stat = byId.get(entry.ids[index] ?? '');
   if (!stat) return null;
   const handlers = form.index_handlers[index] ?? [];

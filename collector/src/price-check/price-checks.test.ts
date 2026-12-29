@@ -3,6 +3,7 @@ import { getJson, MemoryObjectStore, putJson } from '../checkpoint/object-store.
 import { FakeClock } from '../rate-limit/clock.js';
 import type { HttpRequest, HttpResponse } from '../sources/types.js';
 import type { EngineAnswer, EngineSearch } from './engine.js';
+import { basePricesKey, type BasePrices } from './base-prices.js';
 import { runPriceChecks } from './price-checks.js';
 import { PublicError, withPublicErrors } from './public-error.js';
 import type { CheckResult } from './queue.js';
@@ -50,7 +51,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
   const clock = new FakeClock(NOW);
   const requests: (HttpRequest & { at: number })[] = [];
   const logs: string[] = [];
-  let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH });
+  let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH, ninja: null });
   let loaded = 0;
   let engineThere = true;
   let onRequest = (): unknown => undefined;
@@ -147,7 +148,9 @@ describe('runPriceChecks', () => {
       engine: '1.0.104',
       search: SEARCH,
       response: { searchId: 'abc', total: 57, listings: [LISTINGS.result[0], LISTINGS.result[2]] },
-      price: { amount: 4, currency: 'exalted', sellers: 2 },
+      minimum: { amount: 3, currency: 'exalted' },
+      price: { amount: 4, currency: 'exalted', sellers: 2, agreed: false },
+      estimate: null,
     });
     expect(await t.summary(id)).toEqual({
       n: 'Secret Name',
@@ -158,21 +161,48 @@ describe('runPriceChecks', () => {
       st: 'done',
       c: '2026-12-29T12:00:00.000Z',
       t: 57,
-      p: [4, 'exalted', 2],
+      p: [4, 'exalted', 2, 0],
+      m: [3, 'exalted'],
     });
     expect(t.dispose).toHaveBeenCalledOnce();
   });
 
-  it('values the listings with the published rates of the league', async () => {
-    const t = setup(json(FOUND), json(LISTINGS));
+  it('values the listings with the published rates of the league, and adds an estimate', async () => {
+    const t = setup(json(FOUND), json(LISTINGS), json({}, {}, 400));
+    t.engineSays({
+      ok: true,
+      search: SEARCH,
+      ninja: { ns: 'UNIQUE', name: 'Secret Bow', variant: 'Bow' },
+    });
+    const core = { primary: 'divine', rates: { exalted: 2 } };
     await putJson(t.store, 'economy/Secret%20League.json', {
       categories: {
-        exchange: { Currency: { core: { primary: 'divine', rates: { exalted: 2 } } } },
+        exchange: { Currency: { core } },
+        stashItem: {
+          UniqueWeapons: {
+            core,
+            lines: [{ name: 'Secret Bow', baseType: 'Bow', primaryValue: 7.01 }],
+          },
+        },
       },
     });
+    await t.queue(idAt(2));
     await t.queue(idAt(1));
     await t.run();
-    expect((await t.result(idAt(1)))!.price).toEqual({ amount: 2, currency: 'divine', sellers: 2 });
+    const estimate = { amount: 7, currency: 'divine' };
+    expect(await t.result(idAt(2))).toMatchObject({
+      minimum: { amount: 3, currency: 'exalted' },
+      price: { amount: 2, currency: 'divine', sellers: 2, agreed: false },
+      estimate,
+    });
+    expect(await t.summary(idAt(2))).toMatchObject({ p: [2, 'divine', 2, 0], g: [7, 'divine'] });
+    // It does not need the trade site.
+    expect(await t.result(idAt(1))).toMatchObject({
+      status: 'failed',
+      minimum: null,
+      price: null,
+      estimate,
+    });
   });
 
   it('takes the oldest first, loads the engine once and stops at an empty queue', async () => {
@@ -234,6 +264,65 @@ describe('runPriceChecks', () => {
     expect(t.store.keys()).toContain(queueKey(idAt(1)));
   });
 
+  describe('with a search of its own', () => {
+    const LIST = basePricesKey('Secret League', 'b-1');
+    const own = {
+      text: '',
+      search: { query: { query: { type: 'Secret Amulet' } }, filters: [], unknownMods: [] },
+      target: { base: 'b-1', row: 'normal' },
+    };
+
+    it('runs that search without the engine and puts the price into the list', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      t.noEngine();
+      await t.queue(idAt(1), own);
+      expect(await t.run()).toMatchObject({ done: 1, stopReason: 'empty' });
+      expect(t.requests[0]!.body).toBe(JSON.stringify(own.search.query));
+      expect(await t.result(idAt(1))).toMatchObject({ ...own, engine: null, status: 'done' });
+      const price = { amount: 4, currency: 'exalted', sellers: 2, agreed: false };
+      expect(await getJson<BasePrices>(t.store, LIST)).toEqual({
+        league: 'Secret League',
+        base: 'b-1',
+        rows: {
+          normal: {
+            checkId: idAt(1),
+            checkedAt: '2026-12-29T12:00:00.000Z',
+            status: 'done',
+            error: null,
+            total: 57,
+            price,
+            pricedAt: '2026-12-29T12:00:00.000Z',
+          },
+        },
+      });
+      expect(t.logs.join()).not.toMatch(/secret|b-1|normal/i);
+    });
+
+    it('keeps the last price and the other rows when nothing is found or the check fails', async () => {
+      const t = setup(json({ id: 'n', total: 0, result: [] }), json({}, {}, 400));
+      const old = { price: { amount: 9, currency: 'divine', sellers: 5 }, pricedAt: 'before' };
+      await putJson(t.store, LIST, { rows: { normal: old, life: old, other: old } });
+      await t.queue(idAt(2), own);
+      await t.queue(idAt(1), { ...own, target: { base: 'b-1', row: 'life' } });
+      await t.run();
+      const { rows } = (await getJson<BasePrices>(t.store, LIST))!;
+      expect(rows['normal']).toMatchObject({ ...old, status: 'done', total: 0, checkId: idAt(2) });
+      expect(rows['life']).toMatchObject({ ...old, status: 'failed', total: null });
+      expect(rows['life']!.error).not.toBeNull();
+      expect(rows['other']).toEqual(old);
+    });
+
+    it('changes no list for a check that is taken back, or with a base that is no name', async () => {
+      const t = setup(json(FOUND), json(LISTINGS), json(FOUND), json(LISTINGS));
+      await t.queue(idAt(2), { ...own, target: { base: '../x', row: 'normal' } });
+      await t.run();
+      await t.queue(idAt(1), own);
+      t.during(() => t.store.delete(queueKey(idAt(1))));
+      await t.run();
+      expect(t.store.keys()).toEqual([resultKey(idAt(2))]);
+    });
+  });
+
   it('stores nothing for a check that is taken back while it is worked on', async () => {
     const t = setup(json(FOUND), json(LISTINGS));
     await t.queue(idAt(1));
@@ -245,7 +334,7 @@ describe('runPriceChecks', () => {
   it('stores a failed result when the outcome cannot be written', async () => {
     const unwritable = { min: 1n } as unknown as EngineSearch['filters'][number];
     const t = setup(json(FOUND), json(LISTINGS), json(FOUND), json(LISTINGS));
-    t.engineSays({ ok: true, search: { ...SEARCH, filters: [unwritable] } });
+    t.engineSays({ ok: true, search: { ...SEARCH, filters: [unwritable] }, ninja: null });
     await t.queue(idAt(2));
     await t.queue(idAt(1));
     expect(await t.run()).toEqual({ done: 0, failed: 2, waiting: 0, stopReason: 'empty' });
