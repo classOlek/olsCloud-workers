@@ -21,8 +21,11 @@ export const normalizeStat = (text: string): string =>
     .replace(/\s+/g, ' ')
     .replace(/^(socketed gems are supported by .+) support$/, '$1');
 
-/** The site lists a mod once per way in which an item can have it. A bone's mod is not found as an explicit one. */
-export type TradeGroup = 'explicit' | 'desecrated';
+/**
+ * The site lists a mod once per way in which an item can have it: what bones add is "desecrated", what essences and
+ * alloys add is "crafted".
+ */
+export type TradeGroup = 'explicit' | 'desecrated' | 'crafted';
 
 /**
  * Only the entries of one group: every line that can roll is an explicit mod, and the same text can exist

@@ -17,6 +17,9 @@ export interface Pointer {
   layout?: number;
 }
 
+/** What the consumer stored for a build. */
+export const inputKey = (file: string): string => `${PLANNER_PREFIX}inputs/${file}`;
+
 const UPLOADS_AT_ONCE = 8;
 
 export const versionKey = (area: PlannerArea, version: string, file: string): string =>

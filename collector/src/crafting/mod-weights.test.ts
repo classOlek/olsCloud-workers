@@ -10,6 +10,7 @@ import {
   type ModWeightsSummary,
 } from './mod-weights.js';
 import type { Pointer } from './planner-store.js';
+import { poe2CraftedLines } from './poe2-catalog.js';
 import { renderModWeightsSummary } from '../run-summary.js';
 import { FakeWeb } from './test-data.js';
 
@@ -274,6 +275,165 @@ describe('mod weights', () => {
         },
       },
     ]);
+  });
+
+  describe('lines of the mods that only essences add', () => {
+    const TRADE = 'trade/stats.json';
+    const crafted = (...ids: string[]) =>
+      new TextEncoder().encode(
+        JSON.stringify({
+          result: ids.map((id) => ({
+            id: id.split('.')[0],
+            entries: [{ id, text: '# to maximum Life' }],
+          })),
+        }),
+      );
+
+    it('are those of the catalog, with the ids of crafted mods', async () => {
+      const { run, file, store } = await setup();
+      await store.put(TRADE, crafted('explicit.life', 'crafted.life'));
+      const { counts } = await run();
+      const { lines, essences } = await file();
+      expect(counts.lines).toBe(1);
+      expect(lines).toEqual({
+        Genesis1: {
+          statId: 'Prefix|BaseMaximumLife',
+          label: '+# to maximum Life',
+          modType: 'Prefix',
+          group: 'Hale',
+          tags: ['life'],
+          tradeStatIds: ['crafted.life'],
+          tiers: [
+            {
+              name: 'Hale',
+              min: 10,
+              max: 19,
+              ilvl: 1,
+              internalName: 'Genesis1',
+              tradeRanges: [[10, 19]],
+            },
+          ],
+        },
+      });
+      // Every outcome has a line in the catalog of its base, or here.
+      const catalog = await getJson<Pointer>(store, 'planner/catalogs/current.json');
+      for (const { mods, bases } of essences.flatMap(({ outcomes }) => outcomes)) {
+        for (const key of bases) {
+          const path = `planner/catalogs/${catalog!.version}/bases/${key}.json`;
+          const text = JSON.stringify(await getJson(store, path));
+          for (const mod of mods) expect(text.includes(`"${mod}"`) || mod in lines).toBe(true);
+        }
+      }
+    });
+
+    it('has a mod that the catalog knows on other bases only', async () => {
+      const { run, file, edit } = await setup();
+      edit(({ essences, classmods }) => {
+        essences.entries.push({ id: 2, item: 5, type: 3 });
+        Object.assign(essences.byessences, { 2: { 30: [72] } });
+        Object.assign(essences.basemods, { 7: { 72: 0 } });
+        classmods[7]![72] = 1;
+      });
+      await run();
+      const { lines, bases } = await file();
+      expect(bases[PLATE_KEY]!.pools.base).toMatchObject({ weights: { Life2: 450 } });
+      expect(lines['Life2']).toMatchObject({ label: '+# to maximum Life', tiers: [{ ilvl: 10 }] });
+    });
+
+    it('come without ids when the site lists the mod only as explicit, or nothing is stored', async () => {
+      const { run, file, store, log } = await setup();
+      await run();
+      expect((await file()).lines['Genesis1']).not.toHaveProperty('tradeStatIds');
+      expect(log.join()).toContain('no line has a trade id');
+      await store.put(TRADE, crafted('explicit.life'));
+      // The new list counts as something new, also when the result is the same.
+      expect((await run()).changed).toBe(false);
+      expect((await file()).lines['Genesis1']).not.toHaveProperty('tradeStatIds');
+    });
+
+    it('are compared before a new file replaces the old one', async () => {
+      const { run, file, store, pointer } = await setup();
+      await store.put(TRADE, crafted('crafted.life'));
+      await run();
+      const before = await pointer();
+      await store.delete(TRADE);
+      await expect(run()).rejects.toThrow(/only 0 lines have a trade id.*accept_changes/);
+      expect(await pointer()).toEqual(before);
+      expect((await run(true)).changed).toBe(true);
+      // A file from before there were lines.
+      const old = { ...(await file()), lines: undefined };
+      const key = `planner/mod-weights/${(await pointer())!.version}/mod-weights.json`;
+      await store.put(key, new TextEncoder().encode(JSON.stringify(old)));
+      await store.put(TRADE, crafted('crafted.life'));
+      expect((await run()).changed).toBe(true);
+    });
+
+    it('refuse a mod that two kinds of items word differently', () => {
+      const text = (string: string) => [
+        {
+          ids: ['x'],
+          English: [
+            {
+              condition: [{ min: null, max: null, negated: null }],
+              format: ['#'],
+              index_handlers: [[]],
+              string,
+            },
+          ],
+        },
+      ];
+      const item = { release_state: 'released', implicits: [], tags: [], visual_identity: null };
+      const input = {
+        mods: {
+          Mod1: {
+            domain: 'item',
+            generation_type: 'prefix',
+            groups: [],
+            implicit_tags: [],
+            name: 'Mod',
+            required_level: 1,
+            spawn_weights: [],
+            adds_tags: [],
+            type: 'Mod',
+            stats: [{ id: 'x', min: 1, max: 2 }],
+            text: null,
+          },
+        },
+        modsByBase: {
+          All: { ring: { bases: ['R'], mods: {} }, relic: { bases: ['S'], mods: {} } },
+        },
+        baseItems: {
+          R: { ...item, item_class: 'Ring', name: 'Ring' },
+          S: { ...item, item_class: 'Relic', name: 'Relic' },
+        },
+        translations: {
+          stat: text('{0} Life'),
+          sanctum_relic: text('{0} Honour'),
+          endgame_map: [],
+          tablet: [],
+        },
+        tradeStats: undefined,
+        gameMods: undefined,
+      };
+      const labels = (...keys: string[]) =>
+        [...poe2CraftedLines(input, new Map([['Mod1', keys]])).values()].map(({ label }) => label);
+      expect(labels('jewellery-ring')).toEqual(['# Life']);
+      expect(labels('relics-relic')).toEqual(['# Honour']);
+      expect(() => labels('jewellery-ring', 'relics-relic')).toThrow('Mod1 reads differently');
+    });
+
+    it('needs a trade list that can be read, but not the table of the game', async () => {
+      const { run, store, log, requests } = await setup();
+      const bad = new TextEncoder().encode('no');
+      await store.put('planner/inputs/game-mods.json.gz', bad);
+      await run();
+      expect(log.join()).toContain('mod table is not used');
+      await store.put(TRADE, bad);
+      requests.length = 0;
+      await expect(run()).rejects.toThrow('list of stats cannot be read');
+      // The data was not asked for.
+      expect(requests).toHaveLength(1);
+    });
   });
 
   it('has the essences, emotions, omens and methods', async () => {

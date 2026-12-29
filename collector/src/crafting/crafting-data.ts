@@ -16,6 +16,7 @@ import { countStats, TRADE_STATS_PATH } from '../trade/trade-lists.js';
 import { compareWithGame, parseGameMods, type GameComparison, type GameMods } from './game-mods.js';
 import { buildIcons } from './icons.js';
 import {
+  inputKey,
   PLANNER_PREFIX,
   publishVersion,
   readPointer,
@@ -55,7 +56,6 @@ const BUILDER_VERSION = 5;
 const MIN_SHARE = 0.8;
 
 const STATE_KEY = `${PLANNER_PREFIX}build-state.json`;
-const inputKey = (file: string): string => `${PLANNER_PREFIX}inputs/${file}`;
 const solverKey = (file: string): string => `${PLANNER_PREFIX}solver-catalogs/${file}`;
 
 export interface CraftingStep {
@@ -371,7 +371,7 @@ function gameModsStep(
   };
 }
 
-function parseTradeStats(bytes: Uint8Array): { stats: TradeStats; entries: number } {
+export function parseTradeStats(bytes: Uint8Array): { stats: TradeStats; entries: number } {
   const stats: unknown = JSON.parse(new TextDecoder().decode(bytes));
   return { entries: countStats(stats), stats: stats as TradeStats };
 }

@@ -24,7 +24,10 @@ import {
   type ModType,
   type PoolName,
 } from './coe-data.js';
+import { parseTradeStats } from './crafting-data.js';
+import { parseGameMods, type GameMods } from './game-mods.js';
 import {
+  inputKey,
   PLANNER_PREFIX,
   publishVersion,
   readPointer,
@@ -33,16 +36,26 @@ import {
   versionOf,
   type Pointer,
 } from './planner-store.js';
-import { poe2BaseItems, type Poe2Base, type Poe2Index } from './poe2-catalog.js';
-import type { RepoeBaseItems, RepoeMods, RepoeModsByBase } from './repoe.js';
+import {
+  poe2BaseItems,
+  poe2CraftedLines,
+  type Poe2Base,
+  type Poe2Index,
+  type Poe2Line,
+} from './poe2-catalog.js';
+import type { RepoeBaseItems, RepoeMods, RepoeModsByBase, RepoeTranslation } from './repoe.js';
 import { loadSources, POE2_SOURCES, sourceEtags } from './sources.js';
+import type { TradeStats } from './trade-ids.js';
+import { TRADE_STATS_PATH } from '../trade/trade-lists.js';
 import { isSameFile, type Web } from './web.js';
+
+const OLD_CATALOG = 'the catalog is older than the game files: run crafting-data';
 
 /** Names the status file. */
 export const MOD_WEIGHTS_WORKER = 'mod-weights';
 
 /** Raise it when a change of this code changes what it builds, or the next run is skipped. */
-const BUILDER_VERSION = 2;
+const BUILDER_VERSION = 3;
 
 const AREA = 'mod-weights';
 const FILE = 'mod-weights.json';
@@ -107,6 +120,11 @@ export interface ModWeights {
   joined: { pairs: number; known: number };
   rules: typeof RULES;
   mods: Record<string, ModFacts>;
+  /**
+   * The mods that an essence or alloy gives to a base whose pools in the catalog lack them, each as a line of the
+   * catalog with one tier. Which bases these are is in `essences`. All of it is from the game files.
+   */
+  lines: Record<string, Poe2Line>;
   /** By the catalog's key of the base. */
   bases: Record<
     string,
@@ -173,7 +191,7 @@ export interface ModWeightsSummary {
 }
 
 type Counts = Record<
-  'bases' | 'mods' | 'pairs' | 'known' | 'essences' | 'emotions' | 'omens' | 'methods',
+  'bases' | 'mods' | 'pairs' | 'known' | 'essences' | 'emotions' | 'omens' | 'methods' | 'lines',
   number
 >;
 
@@ -203,6 +221,8 @@ interface BuildState {
     catalog: string;
     /** Names and mods outside the catalog come from them too. */
     gameFiles: Record<string, string>;
+    /** Hashes of the trade site's list and the game's mod table; null for one that is missing. */
+    inputs: Record<keyof Inputs, string | null>;
   };
 }
 
@@ -217,6 +237,7 @@ export async function buildModWeights(
     current && (await getJson<ModWeights>(store, versionKey(AREA, current.version, FILE)));
   if (current && !before) log(`version ${current.version} has no file to compare with`);
   const catalog = await readCatalog(store);
+  const inputs = await readInputs(store);
 
   const etags = await fromGameFiles(() => sourceEtags(deps.web, 'poe2', GAME_FILES));
   const release = parseCoePage((await request(COE_PAGE, config, deps)).body);
@@ -225,6 +246,7 @@ export async function buildModWeights(
     release,
     catalog: catalog.version,
     gameFiles: etags,
+    inputs: { tradeStats: hashOf(inputs.tradeStats), gameMods: hashOf(inputs.gameMods) },
   };
   if (release.codeVersion !== RULES_CODE_VERSION) {
     log(
@@ -239,6 +261,7 @@ export async function buildModWeights(
   }
 
   const gameFiles = await fromGameFiles(() => loadSources(deps.web, 'poe2', GAME_FILES, etags));
+  const names = parseInputs(inputs, log);
   await clock.sleep(PAUSE_MILLIS);
   const now = new Date(clock.now()).toISOString();
   const response = await request(`${dataUrl(release)}?v=${release.version}`, config, deps);
@@ -257,7 +280,12 @@ export async function buildModWeights(
     },
     fetchedAt: now,
     catalogVersion: catalog.version,
-    ...join(parseCoeData(response.body), catalog.bases, gameFiles as unknown as GameFiles, log),
+    ...join(
+      parseCoeData(response.body),
+      catalog.bases,
+      { ...(gameFiles as unknown as GameFiles), ...names },
+      log,
+    ),
   };
   refuseThinCoverage(file, catalog.bases);
   if (before && !config.acceptChanges) refuseBigChange(file, before);
@@ -305,6 +333,8 @@ const countsOf = (file: ModWeights): Counts => ({
   emotions: file.emotions.length,
   omens: file.omens.length,
   methods: file.methods.length,
+  // Files from before builder 3 have none.
+  lines: Object.keys((file as Partial<ModWeights>).lines ?? {}).length,
 });
 
 const isoDate = (header: string | undefined): string | null => {
@@ -354,13 +384,56 @@ interface GameFiles {
   mods: RepoeMods;
   modsByBase: RepoeModsByBase;
   baseItems: RepoeBaseItems;
+  stat: RepoeTranslation[];
+  endgame_map: RepoeTranslation[];
+  tablet: RepoeTranslation[];
+  sanctum_relic: RepoeTranslation[];
 }
 
 const GAME_FILES = {
   mods: POE2_SOURCES.mods,
   modsByBase: POE2_SOURCES.modsByBase,
   baseItems: POE2_SOURCES.baseItems,
+  stat: POE2_SOURCES.stat,
+  endgame_map: POE2_SOURCES.endgame_map,
+  tablet: POE2_SOURCES.tablet,
+  sanctum_relic: POE2_SOURCES.sanctum_relic,
 };
+
+/** The catalog's other two inputs. A mod must have the same `statId` here and there. */
+interface Inputs {
+  tradeStats: Uint8Array | undefined;
+  gameMods: Uint8Array | undefined;
+}
+
+const readInputs = async (store: ObjectStore): Promise<Inputs> => ({
+  tradeStats: await store.get(TRADE_STATS_PATH),
+  gameMods: await store.get(inputKey('game-mods.json.gz')),
+});
+
+const hashOf = (bytes: Uint8Array | undefined): string | null => (bytes ? sha256(bytes) : null);
+
+interface Names {
+  tradeStats: TradeStats | undefined;
+  gameMods: GameMods | undefined;
+}
+
+/** As the catalog's build: it goes on without the game's table when it cannot read it. */
+function parseInputs(inputs: Inputs, log: (message: string) => void): Names {
+  let tradeStats: TradeStats | undefined;
+  try {
+    tradeStats = inputs.tradeStats && parseTradeStats(inputs.tradeStats).stats;
+  } catch {
+    throw new PublicError("the trade site's list of stats cannot be read");
+  }
+  if (!tradeStats) log("the trade site's list of stats is not stored: no line has a trade id");
+  try {
+    return { tradeStats, gameMods: inputs.gameMods && parseGameMods(inputs.gameMods, 'poe2') };
+  } catch {
+    log("the game's mod table is not used: it cannot be read");
+    return { tradeStats, gameMods: undefined };
+  }
+}
 
 async function fromGameFiles<T>(read: () => Promise<T>): Promise<T> {
   try {
@@ -375,13 +448,13 @@ async function fromGameFiles<T>(read: () => Promise<T>): Promise<T> {
 
 type Joined = Pick<
   ModWeights,
-  'joined' | 'rules' | 'mods' | 'bases' | 'essences' | 'emotions' | 'omens' | 'methods'
+  'joined' | 'rules' | 'mods' | 'lines' | 'bases' | 'essences' | 'emotions' | 'omens' | 'methods'
 >;
 
 function join(
   data: CoeData,
   catalog: readonly Poe2Base[],
-  game: GameFiles,
+  game: GameFiles & Names,
   log: (message: string) => void,
 ): Joined {
   const foreign = foreignMods(data, game.mods);
@@ -470,6 +543,7 @@ function join(
     joined: { pairs: sum(joined, 'pairs'), known: sum(joined, 'known') },
     rules: RULES,
     mods: modTable(data, game.mods, bases, [...essences, ...emotions]),
+    lines: linesOf(essences, catalog, game, log),
     bases,
     essences,
     emotions,
@@ -479,6 +553,39 @@ function join(
       name: label ?? (method.item === undefined ? '' : nameOf(method.item)),
     })),
   };
+}
+
+function linesOf(
+  essences: readonly { outcomes: Outcome[] }[],
+  catalog: readonly Poe2Base[],
+  game: GameFiles & Names,
+  log: (message: string) => void,
+): ModWeights['lines'] {
+  const has = new Map(
+    catalog.map((base) => [
+      base.key,
+      new Set(Object.keys(base.pools).flatMap((pool) => catalogMods(base, pool))),
+    ]),
+  );
+  const wanted = new Map<string, string[]>();
+  for (const { mods, bases } of essences.flatMap(({ outcomes }) => outcomes)) {
+    for (const mod of mods) {
+      const without = bases.filter((key) => !has.get(key)?.has(mod));
+      if (without.length > 0) wanted.set(mod, [...(wanted.get(mod) ?? []), ...without]);
+    }
+  }
+  if ([...wanted.keys()].some((name) => !game.mods[name])) throw new PublicError(OLD_CATALOG);
+  const { stat, endgame_map, tablet, sanctum_relic } = game;
+  const translations = { stat, endgame_map, tablet, sanctum_relic };
+  const lines = poe2CraftedLines({ ...game, translations }, wanted);
+  const all = [...lines.values()];
+  const nameless = all.filter(({ statId }) => statId === null).length;
+  const unsearchable = all.filter(({ tradeStatIds }) => !tradeStatIds).length;
+  log(
+    `${all.length} mods of essences are not in the catalog, ${unsearchable} without a trade id, ` +
+      `${nameless} without a stat that has a text`,
+  );
+  return Object.fromEntries([...lines].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
 const LIMIT_STATS: Record<string, keyof Limits> = {
@@ -639,7 +746,7 @@ function modTable(
   }
   const names = [...used].sort();
   if (names.some((name) => !mods[name])) {
-    throw new PublicError('the catalog is older than the game files: run crafting-data');
+    throw new PublicError(OLD_CATALOG);
   }
   const added = new Set(names.flatMap((name) => mods[name]!.adds_tags));
   const blockers = new Map(names.map((name) => [name, blockingTags(mods[name]!, added)]));
@@ -710,6 +817,12 @@ function refuseBigChange(next: ModWeights, before: ModWeights): void {
       `only ${counts[what]} ${what}, the current version has ${count}. ${accept}`,
     );
   }
+  const searchable = searchableLines(next);
+  if (searchable < searchableLines(before) * MIN_SHARE) {
+    throw new PublicError(
+      `only ${searchable} lines have a trade id, the current version has ${searchableLines(before)}. ${accept}`,
+    );
+  }
   const old = weightsOf(before);
   const now = weightsOf(next);
   const changed = [...old].filter(([pair, weight]) => now.get(pair) !== weight).length;
@@ -717,6 +830,9 @@ function refuseBigChange(next: ModWeights, before: ModWeights): void {
     throw new PublicError(`${changed} of ${old.size} weights changed or are gone. ${accept}`);
   }
 }
+
+const searchableLines = ({ lines }: Partial<ModWeights>): number =>
+  Object.values(lines ?? {}).filter(({ tradeStatIds }) => tradeStatIds).length;
 
 function weightsOf({ bases }: ModWeights): Map<string, number> {
   const weights = new Map<string, number>();

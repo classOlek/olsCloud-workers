@@ -63,7 +63,7 @@ consumers rely on the format, so it changes only together with them. Below `plan
   Estimates have one place, `mod-weights/`, and always say `estimated`.
 - PoE2's pool `Desecrated` has the mods that only bones add. Which items get them follows from the mods' spawn tags. Their trade ids are the
   site's `desecrated` ones. Mods that only essences or alloys add are in no pool: nothing in RePoE's export says which item gets which. We
-  know it only from Craft of Exile, so it is in `mod-weights/`. Do not copy it into `catalogs/`.
+  know it only from Craft of Exile, so they are in `mod-weights/`. Do not copy it into `catalogs/`.
 - The tables of item classes and tags in `poe1-tree.ts` and `poe2-catalog.ts` are ours. Look at them when a patch adds
   item classes: a class that is missing there is left out.
 
@@ -79,8 +79,11 @@ file, `poe2/planner/mod-weights/<version>/mod-weights.json`, and `current.json`;
 - Grasping Mail rolls other mods with other weights than its base. It is in `variants` with `supported: false`: a consumer must refuse it.
 - From the game files it has what the odds depend on besides the weights: `limits` of a base (items that hold more or fewer prefixes or
   suffixes than normal, as a difference), and of a mod `modType`, `addsTags` and `blockedByTags` (which mods keep which others away).
+- `lines` has the mods that an essence or alloy gives to a base whose pools in the catalog lack them, by internal name, each as a line of the
+  catalog with one tier. Which bases these are is in `essences`, the only part of it from CoE. The texts and names are from RePoE, the game's
+  mod table and the trade lists, by the catalog's own code. The trade ids are the site's `crafted` ones.
 - It refuses to publish when less than 98 % of the equipment's mods have a weight or all of a base have the same, when families differ from the game files, at an unknown kind
-  of mod or a weight by tag, and against the current version when over 25 % of the weights changed or over 20 % of something is gone.
+  of mod or a weight by tag, and against the current version when over 25 % of the weights changed or over 20 % of something is gone, also of the lines with a trade id.
   If only the last two are true and right, start the workflow again with `accept_changes`.
 - A few rules are in CoE's code and not in its data. They are copied by hand (`coe-data.ts`, `RULES`); until
   `RULES_CODE_VERSION` is the site's version, every run, its summary and the status say `rulesOutdated`. Compare the rules, then change it.

@@ -3,6 +3,7 @@
  * mod can roll, so nothing here may look like a weight: RePoE's `mods_by_base` gives the required
  * level in its place.
  */
+import { PublicError } from '../price-check/public-error.js';
 import type { GameMods } from './game-mods.js';
 import { modTypeOf, POE2_MAX_STATS, statIdOf, visibleStats } from './mod-identity.js';
 import type {
@@ -184,7 +185,7 @@ const POOLS: Record<string, string> = { prefix: 'Base', suffix: 'Base', corrupte
 /**
  * What only bones add. `mods_by_base` leaves these out, but their spawn tags say which items can get them. Mods that
  * only an essence or alloy adds have no such tags, and nothing in RePoE says which item gets which. So they are
- * in no pool.
+ * in no pool, but in `lines` of the estimated weights, whose source knows it.
  */
 const DESECRATED = 'Desecrated';
 const POOL_NAMES = [...new Set(Object.values(POOLS)), DESECRATED];
@@ -222,14 +223,14 @@ export function buildPoe2Bases(input: Poe2CatalogInput): Poe2Base[] {
       if (poolName === undefined) continue;
       for (const [group, names] of Object.entries(groups)) {
         for (const internalName of Object.keys(names)) {
-          addTier(base, poolName, group, internalName, input, texts(itemClass));
+          addToPool(base, poolName, group, internalName, input, texts(itemClass));
         }
       }
     }
     for (const [internalName, mod] of desecrated) {
       if (!canSpawn(mod, tags)) continue;
       // `mods_by_base` groups by the type too.
-      addTier(base, DESECRATED, mod.type, internalName, input, texts(itemClass));
+      addToPool(base, DESECRATED, mod.type, internalName, input, texts(itemClass));
     }
   }
   const explicit = tradeStatFinder(input.tradeStats);
@@ -290,6 +291,35 @@ export function poe2BaseItems(
   return found;
 }
 
+/** A mod that only a currency adds to some bases, as a line of its own. */
+export function poe2CraftedLines(
+  input: Poe2CatalogInput,
+  /** Mod -> keys of these bases. */
+  wanted: ReadonlyMap<string, readonly string[]>,
+): Map<string, Poe2Line> {
+  const classes = new Map<string, string>();
+  for (const { itemClass, label } of craftableBases(input)) {
+    classes.set(baseKey(itemClass, label), itemClass);
+  }
+  const texts = textsByClass(input.translations);
+  const findStat = tradeStatFinder(input.tradeStats, 'crafted');
+  const lines = new Map<string, Poe2Line>();
+  for (const [internalName, keys] of wanted) {
+    const mod = modOf(input.mods, internalName);
+    // Some classes have texts of their own. So far no essence works on one of these.
+    const read = [...new Set(keys.map((key) => texts(classes.get(key) ?? '')))].map((text) => {
+      const line = openLine(mod, internalName, mod.type, input, text);
+      addTier(line, mod, internalName, input, text);
+      return finishLine(line, findStat);
+    });
+    if (new Set(read.map((line) => JSON.stringify(line))).size > 1) {
+      throw new PublicError(`${internalName} reads differently on two kinds of items`);
+    }
+    if (read[0]) lines.set(internalName, read[0]);
+  }
+  return lines;
+}
+
 const baseKey = (itemClass: string, label: string): string =>
   slug(`${CLASSES[itemClass]!.group}-${label}`);
 
@@ -332,27 +362,59 @@ function openBase(bases: Map<string, BaseBuild>, itemClass: string, label: strin
   return base;
 }
 
-function addTier(
+function modOf(mods: RepoeMods, internalName: string): RepoeMod {
+  const mod = Object.hasOwn(mods, internalName) ? mods[internalName] : undefined;
+  if (!mod) throw new Error(`mods.json lacks "${internalName}", which mods_by_base.json names`);
+  return mod;
+}
+
+type LineInput = Pick<Poe2CatalogInput, 'gameMods'>;
+
+const shownStats = (
+  mod: RepoeMod,
+  internalName: string,
+  { gameMods }: LineInput,
+  text: Poe2StatText,
+): ReturnType<typeof visibleStats> =>
+  visibleStats(internalName, mod, gameMods, text.knows, POE2_MAX_STATS);
+
+function openLine(
+  mod: RepoeMod,
+  internalName: string,
+  group: string,
+  input: LineInput,
+  text: Poe2StatText,
+): LineBuild {
+  const statId = statIdOf(mod, shownStats(mod, internalName, input, text), input.gameMods);
+  return { statId, modType: modTypeOf(mod), group, tags: new Set(), tiers: new Map() };
+}
+
+function addToPool(
   base: BaseBuild,
   poolName: string,
   group: string,
   internalName: string,
-  { mods, gameMods }: Poe2CatalogInput,
+  input: Poe2CatalogInput,
   text: Poe2StatText,
 ): void {
-  const mod = mods[internalName];
-  if (!mod) throw new Error(`mods.json lacks "${internalName}", which mods_by_base.json names`);
-  const stats = visibleStats(internalName, mod, gameMods, text.knows, POE2_MAX_STATS);
-  const statId = statIdOf(mod, stats, gameMods);
-
+  const mod = modOf(input.mods, internalName);
+  const opened = openLine(mod, internalName, group, input, text);
   let pool = base.pools.get(poolName);
   if (!pool) base.pools.set(poolName, (pool = new Map()));
-  const lineKey = statId ?? internalName;
-  let line = pool.get(lineKey);
-  if (!line) {
-    line = { statId, modType: modTypeOf(mod), group, tags: new Set(), tiers: new Map() };
-    pool.set(lineKey, line);
-  }
+  const lineKey = opened.statId ?? internalName;
+  const line = pool.get(lineKey) ?? opened;
+  pool.set(lineKey, line);
+  addTier(line, mod, internalName, input, text);
+}
+
+function addTier(
+  line: LineBuild,
+  mod: RepoeMod,
+  internalName: string,
+  input: LineInput,
+  text: Poe2StatText,
+): void {
+  const stats = shownStats(mod, internalName, input, text);
   for (const tag of mod.implicit_tags) line.tags.add(tag);
   // All stats, not only the visible ones: the line should read as it does in the game.
   const { label, range, parts } = text.line(mod.stats);
