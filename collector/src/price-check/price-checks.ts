@@ -13,7 +13,7 @@ import type { HttpClient } from '../sources/types.js';
 import { saveBasePrice } from './base-prices.js';
 import { loadEngine, type Engine, type EngineSearch } from './engine.js';
 import { estimateOf } from './estimate.js';
-import { priceOf, ratesOf, type Amount, type Rates } from './price.js';
+import { minimumOf, priceOf, ratesOf, type Amount, type Rates } from './price.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
 import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
 
@@ -45,6 +45,7 @@ export interface PriceChecksSummary {
 const FAILED = {
   status: 'failed',
   response: null,
+  minimum: null,
   price: null,
   estimate: null,
 } as const;
@@ -138,9 +139,13 @@ export async function runPriceChecks(
       }
       const found = await site.search(search.query, check.league);
       const listings = await site.listings(found);
-      const price = priceOf(listings, rates);
+      const prices = {
+        minimum: minimumOf(listings, rates),
+        price: priceOf(listings, rates),
+        estimate,
+      };
       const response = { searchId: found.searchId, total: found.total, listings };
-      return { status: 'done', error: null, engine: version, search, response, price, estimate };
+      return { status: 'done', error: null, engine: version, search, response, ...prices };
     } catch (err) {
       if (err instanceof WaitTooLongError) return 'limit';
       refused = err instanceof RefusedError;

@@ -148,6 +148,7 @@ describe('runPriceChecks', () => {
       engine: '1.0.104',
       search: SEARCH,
       response: { searchId: 'abc', total: 57, listings: [LISTINGS.result[0], LISTINGS.result[2]] },
+      minimum: { amount: 3, currency: 'exalted' },
       price: { amount: 4, currency: 'exalted', sellers: 2, agreed: false },
       estimate: null,
     });
@@ -161,6 +162,7 @@ describe('runPriceChecks', () => {
       c: '2026-12-29T12:00:00.000Z',
       t: 57,
       p: [4, 'exalted', 2, 0],
+      m: [3, 'exalted'],
     });
     expect(t.dispose).toHaveBeenCalledOnce();
   });
@@ -189,12 +191,18 @@ describe('runPriceChecks', () => {
     await t.run();
     const estimate = { amount: 7, currency: 'divine' };
     expect(await t.result(idAt(2))).toMatchObject({
+      minimum: { amount: 3, currency: 'exalted' },
       price: { amount: 2, currency: 'divine', sellers: 2, agreed: false },
       estimate,
     });
     expect(await t.summary(idAt(2))).toMatchObject({ p: [2, 'divine', 2, 0], g: [7, 'divine'] });
     // It does not need the trade site.
-    expect(await t.result(idAt(1))).toMatchObject({ status: 'failed', price: null, estimate });
+    expect(await t.result(idAt(1))).toMatchObject({
+      status: 'failed',
+      minimum: null,
+      price: null,
+      estimate,
+    });
   });
 
   it('takes the oldest first, loads the engine once and stops at an empty queue', async () => {

@@ -96,17 +96,29 @@ interface Offer {
   seller: string;
 }
 
-/** Null without a listing that can be valued. The listings are entries of the site's `fetch` answer. */
+/** An offer and what it is worth, in divine orbs, or in its own currency when there are no rates. */
+interface Valued extends Offer {
+  value: number;
+}
+
+/**
+ * What the sellers agree on. Null without a listing that can be valued. The listings are entries of the
+ * site's `fetch` answer.
+ */
 export function priceOf(listings: readonly object[], rates: Rates): Price | null {
-  const offers = listings.flatMap(offerOf);
-  if (rates.size > 0) {
-    const found = medianOf(cheapestOfEach(offers, (currency) => rates.get(currency)));
-    return found && { ...found, ...wholePrice(found.amount, rates) };
-  }
-  const currency = mostFrequent(offers.map((offer) => offer.currency));
-  if (currency === undefined) return null;
-  const found = medianOf(cheapestOfEach(offers, (id) => (id === currency ? 1 : undefined)));
-  return found && { ...found, currency };
+  const offers = cheapestOfEach(listings, rates);
+  const found = medianOf(offers.map(({ value }) => value));
+  if (!found) return null;
+  // Without rates, all of them are in the same currency.
+  return rates.size > 0
+    ? { ...found, ...wholePrice(found.amount, rates) }
+    : { ...found, currency: offers[0]!.currency };
+}
+
+/** The cheapest listing, as its seller asks. It can be the underpriced one that the price skips. */
+export function minimumOf(listings: readonly object[], rates: Rates): Amount | null {
+  const [cheapest] = cheapestOfEach(listings, rates);
+  return cheapest ? { amount: cheapest.amount, currency: cheapest.currency } : null;
 }
 
 /** Of the cheapest that agree, else of all. The values are sorted. */
@@ -136,27 +148,29 @@ function offerOf(entry: object): Offer[] {
   return [{ amount, currency, seller: typeof seller === 'string' ? seller : '' }];
 }
 
-/** The value of the cheapest listing of each seller, cheapest first. */
-function cheapestOfEach(
-  offers: readonly Offer[],
-  rateOf: (currency: string) => number | undefined,
-): number[] {
-  const valued = offers
-    .flatMap(({ amount, currency, seller }) => {
-      const rate = rateOf(currency);
-      return rate === undefined ? [] : [{ value: amount * rate, seller }];
-    })
-    .sort((a, b) => a.value - b.value);
+/**
+ * The cheapest listing of each seller that can be valued, cheapest first. Without rates, only those in
+ * the most frequent currency can.
+ */
+function cheapestOfEach(listings: readonly object[], rates: Rates): Valued[] {
+  const offers = listings.flatMap(offerOf);
+  const usual = mostFrequent(offers.map(({ currency }) => currency));
+  const rateOf = (currency: string): number | undefined =>
+    rates.size > 0 ? rates.get(currency) : currency === usual ? 1 : undefined;
   const seen = new Set<string>();
-  return valued
+  return offers
+    .flatMap((offer) => {
+      const rate = rateOf(offer.currency);
+      return rate === undefined ? [] : [{ ...offer, value: offer.amount * rate }];
+    })
+    .sort((a, b) => a.value - b.value)
     .filter(({ seller }) => {
       // Without a name, nobody can say that two are the same.
       if (seller === '') return true;
       if (seen.has(seller)) return false;
       seen.add(seller);
       return true;
-    })
-    .map(({ value }) => value);
+    });
 }
 
 /** A whole amount in the most valuable orb that is close enough after rounding, else in the least valuable. */
