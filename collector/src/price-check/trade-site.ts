@@ -21,6 +21,8 @@ const TRIES = 3;
 const RETRY_MILLIS = 5_000;
 /** After a 429 that does not say how long. */
 const DEFAULT_WAIT_MILLIS = 60_000;
+/** A longer wait ends the run, so that no runner is held for it. */
+const MAX_WAIT_MILLIS = 60_000;
 /** The site's own limit for one request. */
 const MAX_LISTINGS = 10;
 
@@ -30,7 +32,7 @@ type Kind = 'search' | 'fetch';
 export class TradeSiteError extends Error {}
 /** 401 or 403. We do not work around it. */
 export class RefusedError extends TradeSiteError {}
-/** The site wants a longer wait than the run may last. */
+/** The site wants a wait of more than a minute, or a longer one than the run may last. */
 export class WaitTooLongError extends Error {}
 
 export interface TradeSiteDeps {
@@ -140,8 +142,8 @@ export class TradeSite {
     const wait = until - clock.now();
     if (wait <= 0) return;
     const seconds = Math.ceil(wait / 1000);
-    if (until > this.config.deadline) {
-      log(`the site wants ${seconds} s of waiting, longer than this run may last`);
+    if (wait > MAX_WAIT_MILLIS || until > this.config.deadline) {
+      log(`the site wants ${seconds} s of waiting, too long for this run`);
       throw new WaitTooLongError();
     }
     log(`waiting ${seconds} s, as the site asked`);

@@ -517,30 +517,44 @@ describe('runPriceChecks', () => {
       expect(t.store.keys()).toEqual([queueKey(idAt(1))]);
     });
 
+    it('waits a minute, but ends the run at once when it is more', async () => {
+      for (const [seconds, done, stopReason] of [
+        ['60', 2, 'empty'],
+        ['61', 1, 'limit'],
+      ] as const) {
+        const none = { id: 'n', total: 0, result: [] };
+        const t = setup(json(none, { 'retry-after': seconds }), json(none));
+        await t.queue(idAt(2));
+        await t.queue(idAt(1));
+        expect(await t.run()).toEqual({ done, failed: 0, waiting: 2 - done, stopReason });
+        expect(t.clock.now() - NOW).toBe(done === 2 ? 60_000 : 0);
+      }
+    });
+
     it('ends after 15 minutes', async () => {
       const slow = Array.from({ length: 40 }, () =>
-        json({ id: 'n', total: 0, result: [] }, { 'retry-after': '300' }),
+        json({ id: 'n', total: 0, result: [] }, { 'retry-after': '60' }),
       );
       const t = setup(...slow);
-      for (let i = 1; i <= 6; i += 1) await t.queue(idAt(i));
-      // They begin after 0, 5, 10 and 15 minutes.
-      expect(await t.run()).toEqual({ done: 4, failed: 0, waiting: 2, stopReason: 'time' });
+      for (let i = 1; i <= 20; i += 1) await t.queue(idAt(i));
+      // They begin after 0, 1, 2, … and 15 minutes.
+      expect(await t.run()).toEqual({ done: 16, failed: 0, waiting: 4, stopReason: 'time' });
     });
   });
 
-  it('ends after 20 checks, failed ones too, and the next run does the rest', async () => {
-    const answers = Array.from({ length: 21 }, () => [json(FOUND), json(LISTINGS)]).flat();
+  it('ends after 30 checks, failed ones too, and the next run does the rest', async () => {
+    const answers = Array.from({ length: 31 }, () => [json(FOUND), json(LISTINGS)]).flat();
     const t = setup(...answers);
     await t.queue(idAt(25 * 60));
-    for (let i = 1; i <= 21; i += 1) await t.queue(idAt(i));
-    expect(await t.run()).toEqual({ done: 19, failed: 1, waiting: 2, stopReason: 'count' });
+    for (let i = 1; i <= 31; i += 1) await t.queue(idAt(i));
+    expect(await t.run()).toEqual({ done: 29, failed: 1, waiting: 2, stopReason: 'count' });
     expect(await t.run()).toEqual({ done: 2, failed: 0, waiting: 0, stopReason: 'empty' });
   });
 
-  it('is empty, not cut off, when the 20th check was the last', async () => {
-    const t = setup(...Array.from({ length: 20 }, () => [json(FOUND), json(LISTINGS)]).flat());
-    for (let i = 1; i <= 20; i += 1) await t.queue(idAt(i));
-    expect(await t.run()).toEqual({ done: 20, failed: 0, waiting: 0, stopReason: 'empty' });
+  it('is empty, not cut off, when the 30th check was the last', async () => {
+    const t = setup(...Array.from({ length: 30 }, () => [json(FOUND), json(LISTINGS)]).flat());
+    for (let i = 1; i <= 30; i += 1) await t.queue(idAt(i));
+    expect(await t.run()).toEqual({ done: 30, failed: 0, waiting: 0, stopReason: 'empty' });
   });
 
   it('tries three times without an answer, then this check failed', async () => {
