@@ -101,7 +101,7 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
 - EE2 is code of somebody else that updates itself. It never gets a secret: `poe2-price-engine` builds it in a job
   without any, and it runs only through `runEngine`, in a process without environment, files or network (Node 25 or newer).
   Of a check it gets only `text`, `league` and `bases`.
-- Limits are not predicted and not stored. A run waits when an answer says so, 15 minutes at most. Do not work around a
+- Limits are not predicted and not stored. A run waits when an answer says so. It ends after 20 checks or 15 minutes, and the next one goes on. Do not work around a
   refusal (401, 403).
 - The newest release of EE2 is built and published by itself when it reads the items in `engine/samples.ts`. If it does
   not, the old one stays. After a change in `collector/engine/`, raise `BUILDER_VERSION`. By hand:

@@ -2,7 +2,7 @@ name: POE2 PRICE CHECKS
 
 # Works through the queue of price checks in R2, one after the other: Exiled Exchange 2 makes the search,
 # the trade site answers, the result goes back to R2. Dispatched by the external scheduler when something
-# waits. A run ends when the queue is empty or after 15 minutes.
+# waits. A run ends when the queue is empty, after 20 checks or after 15 minutes.
 #
 # The log of this workflow is public. It must never have an input, and nothing about an item, a league, a
 # price or a person may be printed (collector/src/price-check/price-checks.ts).

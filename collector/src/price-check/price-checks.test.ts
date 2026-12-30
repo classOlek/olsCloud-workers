@@ -528,6 +528,21 @@ describe('runPriceChecks', () => {
     });
   });
 
+  it('ends after 20 checks, failed ones too, and the next run does the rest', async () => {
+    const answers = Array.from({ length: 21 }, () => [json(FOUND), json(LISTINGS)]).flat();
+    const t = setup(...answers);
+    await t.queue(idAt(25 * 60));
+    for (let i = 1; i <= 21; i += 1) await t.queue(idAt(i));
+    expect(await t.run()).toEqual({ done: 19, failed: 1, waiting: 2, stopReason: 'count' });
+    expect(await t.run()).toEqual({ done: 2, failed: 0, waiting: 0, stopReason: 'empty' });
+  });
+
+  it('is empty, not cut off, when the 20th check was the last', async () => {
+    const t = setup(...Array.from({ length: 20 }, () => [json(FOUND), json(LISTINGS)]).flat());
+    for (let i = 1; i <= 20; i += 1) await t.queue(idAt(i));
+    expect(await t.run()).toEqual({ done: 20, failed: 0, waiting: 0, stopReason: 'empty' });
+  });
+
   it('tries three times without an answer, then this check failed', async () => {
     const t = setup(new Error('Secret'), json({}, {}, 502), {
       status: 200,

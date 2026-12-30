@@ -22,6 +22,8 @@ import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
 export const PRICE_CHECKS_WORKER = 'price-checks';
 
 const MAX_RUN_MILLIS = 15 * 60_000;
+/** So that no runner is held for long. The next run goes on with the queue. */
+const MAX_RUN_CHECKS = 20;
 const EXPIRES_MILLIS = 24 * 3_600_000;
 
 export interface PriceChecksDeps {
@@ -39,8 +41,8 @@ export interface PriceChecksSummary {
   done: number;
   failed: number;
   waiting: number;
-  /** Why the run ended: `limit` is a wait that is longer than the run may last. */
-  stopReason: 'empty' | 'time' | 'limit' | 'refused';
+  /** Why the run ended: `limit` is a wait that is longer than the run may last, `count` the most checks of one run. */
+  stopReason: 'empty' | 'count' | 'time' | 'limit' | 'refused';
 }
 
 const FAILED = {
@@ -80,6 +82,7 @@ export async function runPriceChecks(
     for (;;) {
       const [id] = await queue.ids();
       if (id === undefined) return await summary('empty');
+      if (counts.done + counts.failed >= MAX_RUN_CHECKS) return await summary('count');
       if (clock.now() >= deadline) return await summary('time');
       const check = await queue.read(id);
       if (!check) continue;
