@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore, putJson } from '../checkpoint/object-store.js';
-import { ENGINE_POINTER, loadEngine, runEngine, sha256Of } from './engine.js';
+import { ENGINE_POINTER, loadEngine, runEngine, sha256Of, type EngineInput } from './engine.js';
 
 /** Runs `code` as the engine. `input` is what it got, `answer` ends it. */
 const standIn = (code: string): string => `
@@ -31,7 +31,7 @@ describe('runEngine', () => {
     };
     expect(
       await run('answer({ ok: true, search: { query: input, filters: [], unknownMods: [] } })'),
-    ).toEqual({ ok: true, search, ninja: null });
+    ).toEqual({ ok: true, search, ninja: null, rules: null });
     expect(await run('answer({ ok: false, error: "no" })')).toEqual({ ok: false, error: 'no' });
   });
 
@@ -87,6 +87,58 @@ describe('runEngine', () => {
   });
 });
 
+describe('runEngine with pricing rules', () => {
+  const rule = { label: 'R', tradeStatIds: ['explicit.stat_1'], action: 'ignore' as const };
+  const base = { id: 'b1', name: 'B', baseNames: ['Ring'], itemLevelMin: 1, itemLevelMax: 100 };
+  const withRule = [{ ...base, rules: [rule] }];
+  const rules = {
+    bases: [{ id: 'b1', name: 'B' }],
+    applied: [{ label: 'R', action: 'ignore' }],
+    notApplied: [{ label: 'R2', reason: 'no' }],
+    mods: [{ label: 'M', tradeStatIds: ['explicit.stat_1'], problem: null }],
+  };
+  const search = { query: {}, filters: [], unknownMods: [] };
+  const answerWith = (value: unknown, bases: EngineInput['bases'] = withRule) =>
+    runEngine(
+      fileWith(`answer(${JSON.stringify({ ok: true, search, ninja: null, rules: value })})`),
+      { ...INPUT, bases },
+    );
+  const UNSURE = { ok: false, error: 'It is not known whether the pricing rules were applied' };
+
+  it('hands over the bases and says what became of the rules', async () => {
+    expect(await answerWith(rules)).toEqual({ ok: true, search, ninja: null, rules });
+    const file = fileWith('answer({ ok: false, error: JSON.stringify(input.bases) })');
+    const answer = await runEngine(file, { ...INPUT, bases: withRule });
+    expect(JSON.parse(answer.ok ? '' : answer.error)).toEqual(withRule);
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['no lists', { ...rules, mods: undefined }],
+    ['a base that was not sent', { ...rules, bases: [{ id: 'b2', name: 'B' }] }],
+    ['an unknown action', { ...rules, applied: [{ label: 'R', action: 'double' }] }],
+    ['no reason', { ...rules, notApplied: [{ label: 'R' }] }],
+    [
+      'ids that are no texts',
+      { ...rules, mods: [{ label: 'M', tradeStatIds: [1], problem: null }] },
+    ],
+  ])('fails for a base with rules when the engine says %s', async (_, value) => {
+    expect(await answerWith(value)).toEqual(UNSURE);
+    const withoutRules = [{ ...base, rules: [] }];
+    expect(await answerWith(value, withoutRules)).toMatchObject({ ok: true, rules: null });
+    expect(await answerWith(value, [])).toMatchObject({ ok: true });
+  });
+
+  it('keeps the reason of the engine when it has one', async () => {
+    const file = fileWith('answer({ ok: false, error: "no" })');
+    expect(await runEngine(file, { ...INPUT, bases: withRule })).toEqual({
+      ok: false,
+      error: 'no',
+    });
+  });
+});
+
 describe('loadEngine', () => {
   const KEY = 'price-checks/engine/1.0.0-1.cjs';
   const file = new TextEncoder().encode(standIn('answer({ ok: false, error: input.league })'));
@@ -100,9 +152,12 @@ describe('loadEngine', () => {
   it('runs the published file', async () => {
     const engine = await loadEngine(await published(sha256Of(file)));
     expect(engine.version).toBe('1.0.0');
-    expect(await engine.read('x', 'Standard')).toEqual({ ok: false, error: 'Standard' });
+    expect(await engine.read({ text: 'x', league: 'Standard' })).toEqual({
+      ok: false,
+      error: 'Standard',
+    });
     await engine.dispose();
-    expect(await engine.read('x', 'Standard')).toEqual(CRASHED);
+    expect(await engine.read({ text: 'x', league: 'Standard' })).toEqual(CRASHED);
   });
 
   it('refuses one that is not there or not the one that was built', async () => {

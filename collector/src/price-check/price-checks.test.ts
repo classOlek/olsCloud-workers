@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getJson, MemoryObjectStore, putJson } from '../checkpoint/object-store.js';
 import { FakeClock } from '../rate-limit/clock.js';
 import type { HttpRequest, HttpResponse } from '../sources/types.js';
-import type { EngineAnswer, EngineSearch } from './engine.js';
+import type { EngineAnswer, EngineInput, EngineSearch } from './engine.js';
 import { basePricesKey, type BasePrices } from './base-prices.js';
 import { runPriceChecks } from './price-checks.js';
 import { PublicError, withPublicErrors } from './public-error.js';
@@ -52,6 +52,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
   const requests: (HttpRequest & { at: number })[] = [];
   const logs: string[] = [];
   let read = async (): Promise<EngineAnswer> => ({ ok: true, search: SEARCH, ninja: null });
+  const inputs: EngineInput[] = [];
   let loaded = 0;
   let engineThere = true;
   let onRequest = (): unknown => undefined;
@@ -61,6 +62,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
     clock,
     requests,
     logs,
+    inputs,
     dispose,
     loaded: () => loaded,
     noEngine: () => (engineThere = false),
@@ -100,7 +102,7 @@ function setup(...answers: (HttpResponse | Error)[]) {
           loadEngine: async () => {
             if (!engineThere) throw new PublicError('no price engine');
             loaded += 1;
-            return { version: '1.0.104', read: () => read(), dispose };
+            return { version: '1.0.104', read: (input) => (inputs.push(input), read()), dispose };
           },
         },
       ),
@@ -147,6 +149,7 @@ describe('runPriceChecks', () => {
       error: null,
       engine: '1.0.104',
       search: SEARCH,
+      rules: null,
       response: { searchId: 'abc', total: 57, listings: [LISTINGS.result[0], LISTINGS.result[2]] },
       minimum: { amount: 3, currency: 'exalted' },
       price: { amount: 4, currency: 'exalted', sellers: 2, agreed: false },
@@ -185,6 +188,105 @@ describe('runPriceChecks', () => {
       price: { amount: 8, sellers: 1, agreed: false },
     });
     expect(t.logs.join()).not.toContain('eller');
+  });
+
+  describe('with pricing rules', () => {
+    const rule = { label: 'Secret rule', tradeStatIds: ['explicit.stat_1'], action: 'ignore' };
+    const base = (n: number, change: object = {}) => ({
+      id: `base-${n}`,
+      name: `Secret base ${n}`,
+      baseNames: ['Secret Ring'],
+      itemLevelMin: 1,
+      itemLevelMax: 100,
+      rules: n === 1 ? [rule] : [],
+      ...change,
+    });
+    const rules = {
+      bases: [1, 2, 3, 4].map((n) => ({ id: `base-${n}`, name: `Secret base ${n}` })),
+      applied: [{ label: 'Secret rule', action: 'ignore' as const }],
+      notApplied: [],
+      mods: [{ label: 'Secret mod', tradeStatIds: ['explicit.stat_1'], problem: null }],
+    };
+
+    it('hands them to the engine and stores what became of them', async () => {
+      const t = setup(json(FOUND), json(LISTINGS), json({}, {}, 400));
+      t.engineSays({ ok: true, search: SEARCH, ninja: null, rules });
+      const bases = [base(1), base(2)];
+      await t.queue(idAt(2), { bases: bases.map((entry) => ({ ...entry, more: 1 })) });
+      await t.queue(idAt(1), { bases });
+      await t.run();
+      // Nothing else of the check, such as who queued it.
+      expect(t.inputs[0]).toEqual({ text: 'Secret text', league: 'Secret League', bases });
+      expect(await t.result(idAt(2))).toMatchObject({ status: 'done', bases, rules });
+      expect(await t.summary(idAt(2))).toMatchObject({ r: 1, o: ['base-1', 'base-2', 'base-3'] });
+      // Also when the trade site did not answer.
+      expect(await t.result(idAt(1))).toMatchObject({ status: 'failed', rules });
+      expect(t.logs.join()).not.toMatch(/secret/i);
+    });
+
+    it('leaves them out of the summary when there is nothing to say', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      const nothing = { bases: [], applied: [], notApplied: [], mods: [] };
+      t.engineSays({ ok: true, search: SEARCH, ninja: null, rules: nothing });
+      await t.queue(idAt(1), { bases: [base(1)] });
+      await t.run();
+      expect(await t.result(idAt(1))).toMatchObject({ rules: nothing });
+      const summary = await t.summary(idAt(1));
+      expect(summary).not.toHaveProperty('r');
+      expect(summary).not.toHaveProperty('o');
+    });
+
+    it('keeps the summary within the limit of the metadata', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      const long = [1, 2, 3].map((n) => base(n, { id: `${n}`.repeat(64) }));
+      t.engineSays({ ok: true, search: SEARCH, ninja: null, rules: { ...rules, bases: long } });
+      await t.queue(idAt(1), { bases: long, name: 'ż'.repeat(100), league: 'ż'.repeat(60) });
+      await t.run();
+      const { summary } = (await t.store.metadata(resultKey(idAt(1))))!;
+      expect(summary!.length).toBeLessThanOrEqual(1_800);
+      expect(await t.summary(idAt(1))).toMatchObject({ r: 1, o: long.map(({ id }) => id) });
+    });
+
+    it.each([
+      ['no list', { a: 1 }],
+      ['a base without item levels', [base(1, { itemLevelMin: undefined })]],
+      ['an id that is no id', [base(1, { id: 'a b' })]],
+      ['an unknown action', [base(1, { rules: [{ ...rule, action: 'double' }] })]],
+      ['a rule without stats', [base(1, { rules: [{ ...rule, tradeStatIds: [] }] })]],
+      ['too many stats', [base(1, { rules: [{ ...rule, tradeStatIds: Array(11).fill('a.b') }] })]],
+      ['too many rules', [base(1, { rules: Array(51).fill(rule) })]],
+      ['too many bases', [...Array.from({ length: 20 }, () => base(2)), base(1)]],
+    ])('fails without a search when they cannot be read: %s', async (_, bases) => {
+      const t = setup();
+      await t.queue(idAt(1), { bases });
+      expect(await t.run()).toMatchObject({ failed: 1, stopReason: 'empty' });
+      const result = await t.result(idAt(1));
+      expect(result).toMatchObject({
+        status: 'failed',
+        error: 'The pricing rules of this check are not usable',
+        rules: null,
+      });
+      expect(result).not.toHaveProperty('problem');
+      expect(t.inputs).toEqual([]);
+    });
+
+    it('goes on without bases that cannot be read when they have no rules', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      const many = Array.from({ length: 22 }, () => base(2));
+      await t.queue(idAt(1), { bases: [base(2, { name: 1 }), ...many] });
+      await t.run();
+      expect(t.inputs[0]!.bases).toEqual(many.slice(0, 20));
+      expect(await t.result(idAt(1))).toMatchObject({ status: 'done', rules: null });
+    });
+
+    it('has none for a check with its own search', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      await t.queue(idAt(1), { search: SEARCH, bases: [base(1)] });
+      await t.run();
+      const result = await t.result(idAt(1));
+      expect(result).toMatchObject({ status: 'done', rules: null });
+      expect(result).not.toHaveProperty('bases');
+    });
   });
 
   it('values the listings with the published rates of the league, and adds an estimate', async () => {

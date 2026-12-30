@@ -14,6 +14,7 @@ import { saveBasePrice } from './base-prices.js';
 import { loadEngine, type Engine, type EngineSearch } from './engine.js';
 import { estimateOf } from './estimate.js';
 import { minimumOf, priceOf, ratesOf, withoutSeller, type Amount, type Rates } from './price.js';
+import type { RulesOutcome } from './pricing-rules.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
 import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
 
@@ -44,6 +45,7 @@ export interface PriceChecksSummary {
 
 const FAILED = {
   status: 'failed',
+  rules: null,
   response: null,
   minimum: null,
   price: null,
@@ -110,6 +112,9 @@ export async function runPriceChecks(
     if (clock.now() - queuedTime(check.id) > EXPIRES_MILLIS) {
       return { ...FAILED, error: 'expired', engine: null, search: check.search ?? null };
     }
+    if (check.problem !== undefined) {
+      return { ...FAILED, error: check.problem, engine: null, search: null };
+    }
     // One with its own search does not need the engine, and must not fail without it.
     if (check.search === undefined) engine ??= await (deps.loadEngine ?? loadEngine)(store);
     return work(check, await economyOf(check.league));
@@ -120,7 +125,10 @@ export async function runPriceChecks(
     check: QueuedCheck,
     { file, rates }: Economy,
   ): Promise<CheckOutcome | 'limit'> {
+    // The engine gets nothing else of the check: it is code of somebody else.
+    const { text, league, bases } = check;
     let search: EngineSearch | null = check.search ?? null;
+    let rules: RulesOutcome | null = null;
     let estimate: Amount | null = null;
     const version = search === null ? engine!.version : null;
     const failed = (error: string): CheckOutcome => ({
@@ -128,13 +136,15 @@ export async function runPriceChecks(
       error,
       engine: version,
       search,
+      rules,
       estimate,
     });
     try {
       if (search === null) {
-        const answer = await engine!.read(check.text, check.league);
+        const answer = await engine!.read({ text, league, bases });
         if (!answer.ok) return failed(answer.error);
         search = answer.search;
+        rules = answer.rules ?? null;
         estimate = estimateOf(answer.ninja, file, rates);
       }
       const found = await site.search(search.query, check.league);
@@ -146,7 +156,7 @@ export async function runPriceChecks(
         estimate,
       };
       const response = { searchId: found.searchId, total: found.total, listings };
-      return { status: 'done', error: null, engine: version, search, response, ...prices };
+      return { status: 'done', error: null, engine: version, search, rules, response, ...prices };
     } catch (err) {
       if (err instanceof WaitTooLongError) return 'limit';
       refused = err instanceof RefusedError;

@@ -107,8 +107,8 @@ async function bundle(): Promise<void> {
 /** Whether EE2 still reads the samples and makes a sensible search of each. */
 async function trySamples(): Promise<boolean> {
   let good = true;
-  for (const { name, text, problem } of SAMPLES) {
-    const wrong = problem(await runEngine(output, { text, league: 'Standard' }));
+  for (const { name, text, bases, problem } of SAMPLES) {
+    const wrong = problem(await runEngine(output, { text, league: 'Standard', bases }));
     console.log(`sample "${name}": ${wrong ?? 'good'}`);
     if (wrong !== null) good = false;
   }

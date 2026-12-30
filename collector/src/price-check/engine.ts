@@ -13,6 +13,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getJson, type ObjectStore } from '../checkpoint/object-store.js';
+import { hasRules, readOutcome, type PricingBase, type RulesOutcome } from './pricing-rules.js';
 import { PublicError } from './public-error.js';
 
 export const ENGINE_PREFIX = 'price-checks/engine/';
@@ -55,18 +56,27 @@ export interface NinjaEntry {
   variant: string | null;
 }
 
+export interface EngineInput {
+  text: string;
+  league: string;
+  /** Those that the item may be of, with their pricing rules. */
+  bases?: PricingBase[] | undefined;
+}
+
 export type EngineAnswer =
   | {
       ok: true;
       search: EngineSearch;
       /** Whose price EE2 shows beside the search. Null when it has none. */
       ninja: NinjaEntry | null;
+      /** What became of the pricing rules. Null or missing when no bases were sent, or when it is not known. */
+      rules?: RulesOutcome | null;
     }
   | { ok: false; error: string };
 
 export interface Engine {
   version: string;
-  read(text: string, league: string): Promise<EngineAnswer>;
+  read(input: EngineInput): Promise<EngineAnswer>;
   dispose(): Promise<void>;
 }
 
@@ -93,7 +103,7 @@ export async function loadEngine(store: ObjectStore): Promise<Engine> {
   await writeFile(file, bytes);
   return {
     version: info.version,
-    read: (text, league) => runEngine(file, { text, league }),
+    read: (input) => runEngine(file, input),
     dispose: () => rm(folder, { recursive: true, force: true }),
   };
 }
@@ -101,7 +111,7 @@ export async function loadEngine(store: ObjectStore): Promise<Engine> {
 /** Never throws: an engine that crashes, hangs or talks nonsense is an answer with `ok: false`. */
 export async function runEngine(
   file: string,
-  input: { text: string; league: string },
+  input: EngineInput,
   timeLimitMillis = TIME_LIMIT_MILLIS,
 ): Promise<EngineAnswer> {
   const output = await new Promise<string | null>((resolve) => {
@@ -125,10 +135,16 @@ export async function runEngine(
     child.stdin.end(JSON.stringify(input));
   });
   if (output === null) return { ok: false, error: 'Exiled Exchange 2 crashed or took too long' };
-  return toAnswer(output) ?? { ok: false, error: 'Exiled Exchange 2 gave no usable answer' };
+  const answer = toAnswer(output, input.bases ?? []);
+  if (!answer) return { ok: false, error: 'Exiled Exchange 2 gave no usable answer' };
+  // A search that may have ignored a rule gives a wrong price.
+  if (answer.ok && !answer.rules && hasRules(input.bases)) {
+    return { ok: false, error: 'It is not known whether the pricing rules were applied' };
+  }
+  return answer;
 }
 
-function toAnswer(output: string): EngineAnswer | undefined {
+function toAnswer(output: string, bases: PricingBase[]): EngineAnswer | undefined {
   try {
     const answer = JSON.parse(output) as EngineAnswer;
     if (isDeeperThan(MAX_ANSWER_DEPTH, answer)) return undefined;
@@ -140,7 +156,12 @@ function toAnswer(output: string): EngineAnswer | undefined {
       Array.isArray(filters) &&
       Array.isArray(unknownMods);
     if (!usable) return undefined;
-    return { ok: true, search: { query, filters, unknownMods }, ninja: toNinjaEntry(answer.ninja) };
+    return {
+      ok: true,
+      search: { query, filters, unknownMods },
+      ninja: toNinjaEntry(answer.ninja),
+      rules: bases.length > 0 ? readOutcome(answer.rules, bases) : null,
+    };
   } catch {
     return undefined;
   }

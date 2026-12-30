@@ -5,6 +5,7 @@
 import { listKeys, type ObjectStore } from '../checkpoint/object-store.js';
 import type { EngineSearch } from './engine.js';
 import type { Amount, Price } from './price.js';
+import { readBases, type PricingBase, type RulesOutcome } from './pricing-rules.js';
 
 const QUEUE_PREFIX = 'price-checks/queue/';
 const RESULTS_PREFIX = 'price-checks/results/';
@@ -34,6 +35,10 @@ export interface QueuedCheck {
   target?: { base: string; row: string };
   /** An account of the trade site whose listings do not count for the prices. */
   excludeSeller?: string;
+  /** Those that the item may be of, with their pricing rules. Only with a text. */
+  bases?: PricingBase[];
+  /** Why it cannot be checked. */
+  problem?: string;
 }
 
 export interface CheckOutcome {
@@ -43,6 +48,8 @@ export interface CheckOutcome {
   /** EE2's version. */
   engine: string | null;
   search: EngineSearch | null;
+  /** What became of the pricing rules. Null without `bases`, and when the item could not be read. */
+  rules: RulesOutcome | null;
   response: { searchId: string; total: number; listings: object[] } | null;
   /** The cheapest listing, as its seller asks. */
   minimum: Amount | null;
@@ -52,7 +59,8 @@ export interface CheckOutcome {
   estimate: Amount | null;
 }
 
-export type CheckResult = Omit<QueuedCheck, 'search'> & CheckOutcome & { checkedAt: string };
+export type CheckResult = Omit<QueuedCheck, 'search' | 'problem'> &
+  CheckOutcome & { checkedAt: string };
 
 export const queuedTime = (id: string): number => 9_999_999_999_999 - Number(ID.exec(id)![1]);
 
@@ -95,6 +103,7 @@ export class CheckQueue {
       ...searchOf(stored['search']),
       ...targetOf(stored['target']),
       ...excludeSellerOf(stored['excludeSeller']),
+      ...basesOf(stored),
     };
   }
 
@@ -111,10 +120,12 @@ export class CheckQueue {
    * failed one, or the same check would stop every run.
    */
   async saveResult(
-    check: QueuedCheck,
+    queued: QueuedCheck,
     checkedAt: string,
     outcome: CheckOutcome,
   ): Promise<CheckOutcome['status'] | 'canceled'> {
+    // It is in the outcome already. JSON leaves it out.
+    const check = { ...queued, problem: undefined };
     let result: CheckResult = { ...check, checkedAt, ...outcome };
     let body: string;
     try {
@@ -160,11 +171,20 @@ function targetOf(value: unknown): Pick<QueuedCheck, 'target'> {
 const excludeSellerOf = (value: unknown): Pick<QueuedCheck, 'excludeSeller'> =>
   typeof value === 'string' && value.trim() !== '' ? { excludeSeller: cut(value.trim(), 100) } : {};
 
+/** Rules that nobody can read must not get lost, so then the check fails. */
+function basesOf({ search, bases }: Record<string, unknown>): Partial<QueuedCheck> {
+  if (searchOf(search).search !== undefined) return {};
+  const read = readBases(bases);
+  if (read === 'unusable') return { problem: 'The pricing rules of this check are not usable' };
+  return read.length > 0 ? { bases: read } : {};
+}
+
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;
 
 const NOTHING = {
   search: null,
+  rules: null,
   response: null,
   minimum: null,
   price: null,
@@ -175,7 +195,15 @@ const NOTHING = {
  * What a list shows of the result, so that nobody has to read each object for it. R2 takes 2 KB of
  * metadata, ASCII only.
  */
-function summaryOf({ source, response, minimum, price, estimate, ...result }: CheckResult): string {
+function summaryOf({
+  source,
+  response,
+  minimum,
+  price,
+  estimate,
+  rules,
+  ...result
+}: CheckResult): string {
   const summary = {
     n: cut(result.name, 100),
     l: cut(result.league, 60),
@@ -191,6 +219,8 @@ function summaryOf({ source, response, minimum, price, estimate, ...result }: Ch
       : {}),
     ...(estimate ? { g: [estimate.amount, cut(estimate.currency, 30)] } : {}),
     ...(minimum ? { m: [minimum.amount, cut(minimum.currency, 30)] } : {}),
+    ...(rules?.applied.length ? { r: rules.applied.length } : {}),
+    ...(rules?.bases.length ? { o: rules.bases.slice(0, 3).map(({ id }) => id) } : {}),
   };
   const encode = () => encodeURIComponent(JSON.stringify(summary));
   // The least important text gets shorter first.

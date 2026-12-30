@@ -4,10 +4,13 @@
  * keeps the old engine in use until somebody has looked at it.
  */
 import type { EngineAnswer, EngineSearch, NinjaEntry } from '../src/price-check/engine.js';
+import type { PricingBase, RuleAction } from '../src/price-check/pricing-rules.js';
 
 export interface Sample {
   name: string;
   text: string;
+  /** The bases that the item may be of, with pricing rules. */
+  bases?: PricingBase[];
   /** What is wrong with the answer, null when it is good. */
   problem(answer: EngineAnswer): string | null;
 }
@@ -20,9 +23,20 @@ interface Expected {
   enabled: boolean;
   /** The entry of poe.ninja, if the item has one there. */
   ninja?: NinjaEntry;
+  /** Must not be in the body of the search. */
+  notInQuery?: string;
+  /** The pricing rules that must be applied, by their label. All others that were sent must not be. */
+  applied?: string;
 }
 
-function search({ inQuery, filter, enabled, ninja }: Expected): Sample['problem'] {
+function search({
+  inQuery,
+  filter,
+  enabled,
+  ninja,
+  notInQuery,
+  applied,
+}: Expected): Sample['problem'] {
   return (answer) => {
     if (!answer.ok) return answer.error;
     const { query, filters, unknownMods }: EngineSearch = answer.search;
@@ -32,6 +46,13 @@ function search({ inQuery, filter, enabled, ninja }: Expected): Sample['problem'
     );
     if (missing !== undefined) return `no ${missing} in ${body}`;
     if (unknownMods.length > 0) return `unknown: ${unknownMods.join(' | ')}`;
+    if (notInQuery !== undefined && body.includes(notInQuery)) return `${notInQuery} in ${body}`;
+    if (
+      applied !== undefined &&
+      answer.rules?.applied.map(({ label }) => label).join() !== applied
+    ) {
+      return `the pricing rules: ${JSON.stringify(answer.rules)}`;
+    }
     const found = filters.find(({ text }) => text.trim() === filter);
     if (!found) return `no filter "${filter}" in ${filters.map(({ text }) => text).join(' | ')}`;
     if (found.enabled !== enabled) return `"${filter}" is ${enabled ? 'off' : 'on'}`;
@@ -41,6 +62,41 @@ function search({ inQuery, filter, enabled, ninja }: Expected): Sample['problem'
     return null;
   };
 }
+
+/** A base with one rule for each stat. */
+const baseWith = (baseName: string, action: RuleAction, ...stats: string[]): PricingBase[] => [
+  {
+    id: 'sample',
+    name: 'Sample',
+    baseNames: [baseName],
+    itemLevelMin: 1,
+    itemLevelMax: 100,
+    rules: stats.map((stat) => ({ label: stat, tradeStatIds: [`explicit.${stat}`], action })),
+  },
+];
+
+const RING = `Item Class: Rings
+Rarity: Rare
+Rune Loop
+Prismatic Ring
+--------
+Requires: Level 45
+--------
+Item Level: 79
+--------
+{ Implicit Modifier — Elemental, Fire, Cold, Lightning, Resistance }
++8(7-10)% to all Elemental Resistances
+--------
+{ Prefix Modifier "Vaporous" (Tier: 3) — Defences }
++143(124-151) to Evasion Rating
+{ Suffix Modifier "of the Wrestler" (Tier: 7) — Attribute }
++12(9-12) to Strength
+{ Suffix Modifier "of Warmth" (Tier: 3) — Mana }
+8(8-12)% increased Mana Regeneration Rate
+5% increased Light Radius
+{ Suffix Modifier "of the Penguin" (Tier: 7) — Elemental, Cold, Resistance }
++15(11-15)% to Cold Resistance
+`;
 
 export const SAMPLES: readonly Sample[] = [
   {
@@ -120,28 +176,7 @@ Hits against you have 44(40-50)% reduced Critical Damage Bonus
       filter: '#% total Elemental Resistance',
       enabled: true,
     }),
-    text: `Item Class: Rings
-Rarity: Rare
-Rune Loop
-Prismatic Ring
---------
-Requires: Level 45
---------
-Item Level: 79
---------
-{ Implicit Modifier — Elemental, Fire, Cold, Lightning, Resistance }
-+8(7-10)% to all Elemental Resistances
---------
-{ Prefix Modifier "Vaporous" (Tier: 3) — Defences }
-+143(124-151) to Evasion Rating
-{ Suffix Modifier "of the Wrestler" (Tier: 7) — Attribute }
-+12(9-12) to Strength
-{ Suffix Modifier "of Warmth" (Tier: 3) — Mana }
-8(8-12)% increased Mana Regeneration Rate
-5% increased Light Radius
-{ Suffix Modifier "of the Penguin" (Tier: 7) — Elemental, Cold, Resistance }
-+15(11-15)% to Cold Resistance
-`,
+    text: RING,
   },
   {
     name: 'unique',
@@ -278,6 +313,50 @@ Stack Size: 7/20
 Augments a Rare item with a new random modifier
 --------
 Right click this item then left click a rare item to apply it.
+`,
+  },
+  {
+    // The mod must also leave the total, and the rule for one stat of a hybrid must not apply.
+    name: 'rule that ignores a mod',
+    bases: baseWith('Prismatic Ring', 'ignore', 'stat_4220027924', 'stat_789117908'),
+    problem: search({
+      // 8 % to all three, and at most 10 % less.
+      inQuery: ['"pseudo.pseudo_total_elemental_resistance","value":{"min":21}'],
+      notInQuery: 'pseudo_total_cold_resistance',
+      applied: 'stat_4220027924',
+      filter: '#% total Elemental Resistance',
+      enabled: true,
+    }),
+    text: RING,
+  },
+  {
+    name: 'rule for any value',
+    bases: baseWith('Expedition Tablet', 'anyValue', 'stat_1352729973'),
+    problem: search({
+      inQuery: [
+        '"explicit.stat_4219583418","value":{"min":18},"disabled":false',
+        '"explicit.stat_1352729973","value":{},"disabled":false',
+      ],
+      applied: 'stat_1352729973',
+      filter: '#% increased chance of Rogue Exiles',
+      enabled: true,
+    }),
+    text: `Item Class: Tablet
+Rarity: Magic
+Collector's Expedition Tablet of Exiles
+--------
+Item Level: 80
+--------
+{ Implicit Modifier }
+Adds a Kalguuran Expedition to a Map
+10 uses remaining
+--------
+{ Prefix Modifier "Collector's" }
+18(10-20)% increased quantity of Expedition Artifacts dropped by Monsters in Map
+{ Suffix Modifier "of Exiles" }
+Map has 35(20-40)% increased chance to contain Rogue Exiles
+--------
+Can be used in a personal Map Device to add modifiers to a Map.
 `,
   },
 ];

@@ -100,6 +100,7 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   result; what the commands print of an error is decided in `public-error.ts`. The workflows have no inputs.
 - EE2 is code of somebody else that updates itself. It never gets a secret: `poe2-price-engine` builds it in a job
   without any, and it runs only through `runEngine`, in a process without environment, files or network (Node 25 or newer).
+  Of a check it gets only `text`, `league` and `bases`.
 - Limits are not predicted and not stored. A run waits when an answer says so, 15 minutes at most. Do not work around a
   refusal (401, 403).
 - The newest release of EE2 is built and published by itself when it reads the items in `engine/samples.ts`. If it does
@@ -113,7 +114,13 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   else a rough median. The minimum is the cheapest listing as its seller asks. The
   estimate (`estimate.ts`) is poe.ninja's for the name of the item, and has no part in it.
 - With `excludeSeller`, an account name, the listings of that account do not count for the price and the minimum. The stored response keeps them.
-- `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
+- **Pricing rules.** A check with a text can bring `bases`: those that its item may be of, by name and item level, with rules for certain mods
+  (`ignore`: as if the item did not have it; `anyValue`: it has to be there, with any value). `engine/apply-rules.ts` applies them between EE2's reading and its
+  search, because totals already contain the mod after that. It is the only place for our own changes to what EE2 searches for.
+  - A rule that silently does nothing gives a wrong price. So the result says in `rules` what was applied and what was not, and a check fails when its
+    rules cannot be read or the engine does not say what became of them. Without rules, a mistake in this step must not fail a check.
+  - Mods that EE2 searches for only as a part of a finished number, such as armour or weapon damage, cannot have a rule.
+  - Two samples have rules, so an EE2 that breaks them is not published. Rules are as private as the item: never in a log.
 
 **Settings and health (the admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in
