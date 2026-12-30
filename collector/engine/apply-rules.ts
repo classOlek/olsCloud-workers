@@ -30,6 +30,10 @@ const PROBLEMS = {
   filter: 'The trade site has no filter for this mod',
 } as const;
 
+const NO_VALUE = 'This mod has a choice and no value. Only Ignore is possible';
+const NOT_READ =
+  'The text has no lines that name the modifiers, so they were not read. Copy the item with Ctrl+Alt+C';
+
 interface Affix {
   mod: ParsedModifier;
   label: string;
@@ -68,13 +72,23 @@ export function applyRules(
     return { stats: untouched.stats, rules };
   }
 
+  if (affixes.length === 0 && hasUnreadMods(item)) {
+    rules.notApplied = withRules.flatMap((base) =>
+      base.rules.map(({ label }) => ({ label, reason: NOT_READ })),
+    );
+    return { stats: untouched.stats, rules };
+  }
+
   const taken = new Map<ParsedModifier, RuleAction>();
   for (const { label, tradeStatIds, action } of withRules[0]?.rules ?? []) {
     const hit = affixes.filter((affix) => isFor(tradeStatIds, affix));
     if (hit.length === 0) continue;
     const problem = hit.find((affix) => affix.problem !== null)?.problem;
     if (problem) rules.notApplied.push({ label, reason: problem });
-    else if (hit.some(({ mod }) => taken.has(mod))) {
+    // The choice is a part of the trade id, so the search would still ask for this one.
+    else if (action === 'anyValue' && hit.some(({ mod }) => hasChoice(mod))) {
+      rules.notApplied.push({ label, reason: NO_VALUE });
+    } else if (hit.some(({ mod }) => taken.has(mod))) {
       rules.notApplied.push({ label, reason: 'Another rule is for the same mod' });
     } else {
       for (const { mod } of hit) taken.set(mod, action);
@@ -179,6 +193,35 @@ function unknownLinesOf({ info }: ParsedModifier, { rawText, unknownModifiers }:
         return info.name === undefined || header?.includes(`"${info.name}"`) === true;
       }),
     );
+}
+
+const hasChoice = ({ stats }: ParsedModifier): boolean =>
+  stats.some(({ stat }) => stat.trade.option === true);
+
+/**
+ * Whether the item was copied without the lines in braces. EE2 reads only what follows such a line, so then
+ * it does not even say that it left something out. An item that has lost all of its mods has no such line
+ * either, but nothing below its item level that is one.
+ */
+function hasUnreadMods({ rarity, isUnidentified, category, info, rawText }: ParsedItem): boolean {
+  if (isUnidentified || (rarity !== 'Magic' && rarity !== 'Rare')) return false;
+  const lines = rawText.split(/\r?\n/);
+  if (lines.some((line) => line.startsWith('{'))) return false;
+  const below = lines
+    .slice(lines.findIndex((line) => line.startsWith('Item Level: ')) + 1)
+    .filter((line) => !/ \((implicit|enchant|rune)\)$/.test(line))
+    .map((line) => line.replace(/ \((fractured|desecrated|crafted)\)$/, ''));
+  // Some mods take two lines.
+  return below.some((line, at) =>
+    [line, `${line}\n${below[at + 1] ?? ''}`].some((string) => {
+      const read = tryParseTranslation({ string, unscalable: false }, 'explicit', {
+        itemCategory: category,
+        itemRarity: rarity,
+        refName: info.refName,
+      });
+      return read !== undefined && bareIdsOf(read.stat, 'explicit').length > 0;
+    }),
+  );
 }
 
 /** "stat_1" of "explicit.stat_1" and of "fractured.stat_1|2". */

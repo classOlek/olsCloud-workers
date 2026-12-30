@@ -23,20 +23,9 @@ interface Expected {
   enabled: boolean;
   /** The entry of poe.ninja, if the item has one there. */
   ninja?: NinjaEntry;
-  /** Must not be in the body of the search. */
-  notInQuery?: string;
-  /** The pricing rules that must be applied, by their label. All others that were sent must not be. */
-  applied?: string;
 }
 
-function search({
-  inQuery,
-  filter,
-  enabled,
-  ninja,
-  notInQuery,
-  applied,
-}: Expected): Sample['problem'] {
+function search({ inQuery, filter, enabled, ninja }: Expected): Sample['problem'] {
   return (answer) => {
     if (!answer.ok) return answer.error;
     const { query, filters, unknownMods }: EngineSearch = answer.search;
@@ -46,13 +35,6 @@ function search({
     );
     if (missing !== undefined) return `no ${missing} in ${body}`;
     if (unknownMods.length > 0) return `unknown: ${unknownMods.join(' | ')}`;
-    if (notInQuery !== undefined && body.includes(notInQuery)) return `${notInQuery} in ${body}`;
-    if (
-      applied !== undefined &&
-      answer.rules?.applied.map(({ label }) => label).join() !== applied
-    ) {
-      return `the pricing rules: ${JSON.stringify(answer.rules)}`;
-    }
     const found = filters.find(({ text }) => text.trim() === filter);
     if (!found) return `no filter "${filter}" in ${filters.map(({ text }) => text).join(' | ')}`;
     if (found.enabled !== enabled) return `"${filter}" is ${enabled ? 'off' : 'on'}`;
@@ -60,6 +42,39 @@ function search({
       return `the entry of poe.ninja is ${JSON.stringify(answer.ninja)}`;
     }
     return null;
+  };
+}
+
+/** What the search must say about a stat: the least value, `anyValue`, or `gone` when it must not ask for it. */
+type Asked = { minAtMost: number } | 'anyValue' | 'gone';
+
+interface QueryFilter {
+  id: string;
+  value?: { min?: number; max?: number };
+  disabled?: boolean;
+}
+
+/**
+ * Only what the rules are about: that this one was applied and no other, and what the search asks for these
+ * trade ids. Everything else about the search may change with EE2.
+ */
+function searchWithRules(applied: string, asked: Record<string, Asked>): Sample['problem'] {
+  return (answer) => {
+    if (!answer.ok) return answer.error;
+    if (answer.rules?.applied.map(({ label }) => label).join() !== applied) {
+      return `the pricing rules: ${JSON.stringify(answer.rules)}`;
+    }
+    const { query } = answer.search.query as { query: { stats: { filters: QueryFilter[] }[] } };
+    const filters = query.stats.flatMap((group) => group.filters).filter((one) => !one.disabled);
+    const wrong = Object.keys(asked).find((id) => {
+      const expected = asked[id]!;
+      const found = filters.find((filter) => filter.id === id);
+      if (expected === 'gone' || !found) return expected !== 'gone' || found !== undefined;
+      const { min, max } = found.value ?? {};
+      if (expected === 'anyValue') return min !== undefined || max !== undefined;
+      return min === undefined || min > expected.minAtMost;
+    });
+    return wrong === undefined ? null : `${wrong} in ${JSON.stringify(filters)}`;
   };
 }
 
@@ -319,27 +334,19 @@ Right click this item then left click a rare item to apply it.
     // The mod must also leave the total, and the rule for one stat of a hybrid must not apply.
     name: 'rule that ignores a mod',
     bases: baseWith('Prismatic Ring', 'ignore', 'stat_4220027924', 'stat_789117908'),
-    problem: search({
-      // 8 % to all three, and at most 10 % less.
-      inQuery: ['"pseudo.pseudo_total_elemental_resistance","value":{"min":21}'],
-      notInQuery: 'pseudo_total_cold_resistance',
-      applied: 'stat_4220027924',
-      filter: '#% total Elemental Resistance',
-      enabled: true,
+    problem: searchWithRules('stat_4220027924', {
+      // The implicit gives 8 % to all three. With the 15 % of the mod it would ask for more.
+      'pseudo.pseudo_total_elemental_resistance': { minAtMost: 24 },
+      'explicit.stat_4220027924': 'gone',
     }),
     text: RING,
   },
   {
     name: 'rule for any value',
     bases: baseWith('Expedition Tablet', 'anyValue', 'stat_1352729973'),
-    problem: search({
-      inQuery: [
-        '"explicit.stat_4219583418","value":{"min":18},"disabled":false',
-        '"explicit.stat_1352729973","value":{},"disabled":false',
-      ],
-      applied: 'stat_1352729973',
-      filter: '#% increased chance of Rogue Exiles',
-      enabled: true,
+    problem: searchWithRules('stat_1352729973', {
+      'explicit.stat_4219583418': { minAtMost: 18 },
+      'explicit.stat_1352729973': 'anyValue',
     }),
     text: `Item Class: Tablet
 Rarity: Magic

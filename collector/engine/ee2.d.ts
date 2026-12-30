@@ -15,7 +15,11 @@ declare module '@/parser' {
     /** With "#" for each number. */
     ref: string;
     /** By the kind of the mod. */
-    trade: { ids: Record<string, string[] | undefined> | null };
+    trade: {
+      ids: Record<string, string[] | undefined> | null;
+      /** It names one of several things, such as a radius. The search asks for that one. */
+      option?: boolean;
+    };
   }
   export interface ParsedStat {
     stat: Stat;
@@ -38,6 +42,7 @@ declare module '@/parser' {
     category?: string;
     itemLevel?: number;
     isFractured?: boolean;
+    isUnidentified: boolean;
     /** `refName` is the name of the base type, or of a unique. */
     info: { refName: string };
     newMods: ParsedModifier[];
