@@ -32,6 +32,8 @@ export interface QueuedCheck {
   search?: EngineSearch;
   /** The row of a price list that gets the price too. */
   target?: { base: string; row: string };
+  /** An account of the trade site whose listings do not count for the prices. */
+  excludeSeller?: string;
 }
 
 export interface CheckOutcome {
@@ -92,6 +94,7 @@ export class CheckQueue {
       text: textOr('', stored['text']),
       ...searchOf(stored['search']),
       ...targetOf(stored['target']),
+      ...excludeSellerOf(stored['excludeSeller']),
     };
   }
 
@@ -153,6 +156,9 @@ function targetOf(value: unknown): Pick<QueuedCheck, 'target'> {
     ? { target: { base, row } }
     : {};
 }
+
+const excludeSellerOf = (value: unknown): Pick<QueuedCheck, 'excludeSeller'> =>
+  typeof value === 'string' && value.trim() !== '' ? { excludeSeller: cut(value.trim(), 100) } : {};
 
 const queueKey = (id: string): string => `${QUEUE_PREFIX}${id}.json`;
 const resultKey = (id: string): string => `${RESULTS_PREFIX}${id}.json`;

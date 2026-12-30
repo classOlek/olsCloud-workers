@@ -13,7 +13,7 @@ import type { HttpClient } from '../sources/types.js';
 import { saveBasePrice } from './base-prices.js';
 import { loadEngine, type Engine, type EngineSearch } from './engine.js';
 import { estimateOf } from './estimate.js';
-import { minimumOf, priceOf, ratesOf, type Amount, type Rates } from './price.js';
+import { minimumOf, priceOf, ratesOf, withoutSeller, type Amount, type Rates } from './price.js';
 import { CheckQueue, queuedTime, type CheckOutcome, type QueuedCheck } from './queue.js';
 import { RefusedError, TradeSite, WaitTooLongError } from './trade-site.js';
 
@@ -139,9 +139,10 @@ export async function runPriceChecks(
       }
       const found = await site.search(search.query, check.league);
       const listings = await site.listings(found);
+      const counted = withoutSeller(listings, check.excludeSeller);
       const prices = {
-        minimum: minimumOf(listings, rates),
-        price: priceOf(listings, rates),
+        minimum: minimumOf(counted, rates),
+        price: priceOf(counted, rates),
         estimate,
       };
       const response = { searchId: found.searchId, total: found.total, listings };

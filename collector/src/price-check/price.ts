@@ -134,18 +134,38 @@ function medianOf(values: readonly number[]): Omit<Price, 'currency'> | null {
   return { amount: (low + high) / 2, sellers: group.length, agreed: agreeing !== undefined };
 }
 
+/**
+ * The listings of everybody else. An account can be given with or without the number behind its name, such as
+ * "Name#1234", and without regard to case.
+ */
+export function withoutSeller(
+  listings: readonly object[],
+  account: string | undefined,
+): readonly object[] {
+  const wanted = account?.trim().toLowerCase() ?? '';
+  if (wanted === '') return listings;
+  return listings.filter((entry) => {
+    const name = sellerOf(entry).toLowerCase();
+    return name !== wanted && (wanted.includes('#') || name.replace(/#.*$/, '') !== wanted);
+  });
+}
+
+function sellerOf(entry: object): string {
+  const { listing } = entry as { listing?: { account?: { name?: unknown } | null } | null };
+  const seller = listing?.account?.name;
+  return typeof seller === 'string' ? seller : '';
+}
+
 function offerOf(entry: object): Offer[] {
   const { listing } = entry as {
     listing?: {
       price?: { amount?: unknown; currency?: unknown } | null;
-      account?: { name?: unknown } | null;
     } | null;
   };
   const amount = listing?.price?.amount;
   const currency = listing?.price?.currency;
-  const seller = listing?.account?.name;
   if (!isPositive(amount) || typeof currency !== 'string') return [];
-  return [{ amount, currency, seller: typeof seller === 'string' ? seller : '' }];
+  return [{ amount, currency, seller: sellerOf(entry) }];
 }
 
 /**

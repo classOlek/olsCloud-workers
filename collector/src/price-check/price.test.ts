@@ -1,6 +1,6 @@
 import type { EconomySnapshotFile } from '@classolek/shared';
 import { describe, expect, it } from 'vitest';
-import { minimumOf, priceOf, ratesOf, type Rates } from './price.js';
+import { minimumOf, priceOf, ratesOf, withoutSeller, type Rates } from './price.js';
 
 /** 1 divine = 40 chaos = 200 exalted. */
 const RATES: Rates = new Map([
@@ -51,6 +51,24 @@ describe('ratesOf', () => {
     expect(ratesOf(file(undefined)).size).toBe(0);
     expect(ratesOf(file({ core: { primary: 'chaos' } })).size).toBe(0);
     expect(ratesOf({} as EconomySnapshotFile).size).toBe(0);
+  });
+});
+
+describe('withoutSeller', () => {
+  const listings = ['Me#1234', 'me#5678', 'Meow#1', 'x'].map((name) => listing(1, 'divine', name));
+  const left = (account?: string) =>
+    withoutSeller(listings, account).map((l) => listings.indexOf(l));
+
+  it('leaves out one account, with its number or all of that name', () => {
+    expect(left('me#1234')).toEqual([1, 2, 3]);
+    expect(left(' ME ')).toEqual([2, 3]);
+    expect(left('nobody')).toEqual([0, 1, 2, 3]);
+  });
+
+  it('leaves out nothing without an account', () => {
+    expect(left()).toHaveLength(4);
+    expect(left('  ')).toHaveLength(4);
+    expect(withoutSeller([{}, { listing: null }], 'me')).toHaveLength(2);
   });
 });
 

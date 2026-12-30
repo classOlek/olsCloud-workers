@@ -112,6 +112,7 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
 - The price comes from the listings only (`price.ts`): the cheapest price that at least three sellers agree on within 25 %,
   else a rough median. The minimum is the cheapest listing as its seller asks. The
   estimate (`estimate.ts`) is poe.ninja's for the name of the item, and has no part in it.
+- With `excludeSeller`, an account name, the listings of that account do not count for the price and the minimum. The stored response keeps them.
 - `applyOverrides` in `engine/entry.ts` is the place for our own changes to EE2's choice of filters.
 
 **Settings and health (the admin panel).** Settings resolve in this order, later wins:

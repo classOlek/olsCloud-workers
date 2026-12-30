@@ -167,6 +167,26 @@ describe('runPriceChecks', () => {
     expect(t.dispose).toHaveBeenCalledOnce();
   });
 
+  it('leaves out the listings of one account for the prices only', async () => {
+    const id = idAt(60);
+    const by = (name: string, amount: number) => ({
+      id: name,
+      listing: { price: { amount, currency: 'exalted' }, account: { name } },
+      item: {},
+    });
+    const result = [by('Seller#1', 1), by('Other#2', 8)];
+    const t = setup(json(FOUND), json({ result }));
+    await t.queue(id, { excludeSeller: 'seller#1' });
+    await t.run();
+    expect(await t.result(id)).toMatchObject({
+      excludeSeller: 'seller#1',
+      response: { listings: result },
+      minimum: { amount: 8, currency: 'exalted' },
+      price: { amount: 8, sellers: 1, agreed: false },
+    });
+    expect(t.logs.join()).not.toContain('eller');
+  });
+
   it('values the listings with the published rates of the league, and adds an estimate', async () => {
     const t = setup(json(FOUND), json(LISTINGS), json({}, {}, 400));
     t.engineSays({
