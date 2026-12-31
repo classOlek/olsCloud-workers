@@ -115,12 +115,15 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   estimate (`estimate.ts`) is poe.ninja's for the name of the item, and has no part in it.
 - With `excludeSeller`, an account name, the listings of that account do not count for the price and the minimum. The stored response keeps them.
 - **Pricing rules.** A check with a text can bring `bases`: those that its item may be of, by name and item level, with rules for certain mods
-  (`ignore`: as if the item did not have it; `anyValue`: it has to be there, with any value). `engine/apply-rules.ts` applies them between EE2's reading and its
+  (`ignore`: as if the item did not have it; `anyValue`: it has to be there, with any value; `include`: with its value, also when EE2 leaves it off). `engine/apply-rules.ts` applies them between EE2's reading and its
   search, because totals already contain the mod after that. It is the only place for our own changes to what EE2 searches for.
   - A rule that silently does nothing gives a wrong price. So the result says in `rules` what was applied and what was not, and a check fails when its
     rules cannot be read or the engine does not say what became of them. Without rules, a mistake in this step must not fail a check.
   - Mods that EE2 searches for only as a part of a finished number, such as armour or weapon damage, cannot have a rule.
-  - Two samples have rules, so an EE2 that breaks them is not published. Rules are as private as the item: never in a log.
+  - `include` only adds to the search: a total that contains the mod stays. A rule can also be for what a waystone says about itself, such as
+    its pack size (`WAYSTONE_PROPERTIES`), and one can ignore all of its other modifiers (`OTHER_MODS`).
+  - Publish a new engine before a consumer sends a new action. An older one does not know it and takes the mod out of the search.
+  - Four samples have rules, so an EE2 that breaks them is not published. Rules are as private as the item: never in a log.
 
 **Settings and health (the admin panel).** Settings resolve in this order, later wins:
 `config/*.json` here → repository Actions variables (PoE1 only) → `config/<game>.json` + `config/shared.json` in

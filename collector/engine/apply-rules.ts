@@ -9,12 +9,15 @@ import { tryParseTranslation } from '@/parser/stat-translations';
 import type { FilterPreset, StatFilter } from '@/web/price-check/filters/create-presets';
 import { calculatedStatToFilter } from '@/web/price-check/filters/create-stat-filters';
 import { ARMOUR_STATS, WEAPON_STATS } from '@/web/price-check/filters/pseudo/item-property';
-import type {
-  PricingBase,
-  PricingRule,
-  RuleAction,
-  RulesOutcome,
+import {
+  OTHER_MODS,
+  WAYSTONE_PROPERTIES,
+  type PricingBase,
+  type PricingRule,
+  type RuleAction,
+  type RulesOutcome,
 } from '../src/price-check/pricing-rules.js';
+import { PRICE_CHECK_SETTINGS } from './ee2-config.js';
 
 /** The kinds that a rule can be for. */
 const KINDS = new Set(['explicit', 'fractured', 'desecrated', 'crafted']);
@@ -30,9 +33,26 @@ const PROBLEMS = {
   filter: 'The trade site has no filter for this mod',
 } as const;
 
-const NO_VALUE = 'This mod has a choice and no value. Only Ignore is possible';
+const NO_VALUE = 'This mod has a choice and no value, so Any value is not possible';
 const NOT_READ =
   'The text has no lines that name the modifiers, so they were not read. Copy the item with Ctrl+Alt+C';
+
+const NOT_A_MOD = 'Only Ignore and Include are possible for it';
+const ONLY_IGNORE = 'Only Ignore is possible for it';
+const NOT_FOUND = 'Exiled Exchange 2 did not read it from the item';
+
+/** EE2's search without totals. */
+const EXACT = 'filters.preset_exact';
+
+/** What EE2 calls the trade site's filters for a waystone. */
+const PROPERTY_FILTERS: Record<(typeof WAYSTONE_PROPERTIES)[number]['id'], string> = {
+  'map_filters.map_iir': 'item.map_item_rarity',
+  'map_filters.map_packsize': 'item.map_pack_size',
+  'map_filters.map_rare_monsters': 'item.map_rare_monsters',
+  'map_filters.map_magic_monsters': 'item.map_magic_monsters',
+  'map_filters.map_bonus': 'item.map_drop_chance',
+  'map_filters.map_revives': 'item.map_revives',
+};
 
 interface Affix {
   mod: ParsedModifier;
@@ -45,7 +65,7 @@ interface Affix {
 
 /**
  * `untouched` is what EE2 makes of the item, and `presetOf` makes the same of a changed one. The answer has
- * the filters for the search. A rule is only called applied when no filter depends on the mod's value.
+ * the filters for the search. A rule is only called applied when the search does what it says.
  */
 export function applyRules(
   item: ParsedItem,
@@ -54,12 +74,20 @@ export function applyRules(
   presetOf: (item: ParsedItem) => FilterPreset,
 ): { stats: StatFilter[]; rules: RulesOutcome } {
   const affixes = affixesOf(item);
+  const properties = propertiesOf(item);
+  const isWaystone = item.category === 'Map';
   const fitting = bases.filter((base) => isOf(item, base));
   const rules: RulesOutcome = {
     bases: fitting.map(({ id, name }) => ({ id, name })),
     applied: [],
     notApplied: [],
-    mods: affixes.map(({ label, tradeStatIds, problem }) => ({ label, tradeStatIds, problem })),
+    mods: [
+      ...properties.map(({ id, label }) => ({ label, tradeStatIds: [id], problem: null })),
+      ...affixes.map(({ label, tradeStatIds, problem }) => ({ label, tradeStatIds, problem })),
+      ...(isWaystone && affixes.length > 0
+        ? [{ label: OTHER_MODS.label, tradeStatIds: [OTHER_MODS.id], problem: null }]
+        : []),
+    ],
   };
 
   const withRules = fitting.filter((base) => base.rules.length > 0);
@@ -80,9 +108,32 @@ export function applyRules(
   }
 
   const taken = new Map<ParsedModifier, RuleAction>();
-  for (const { label, tradeStatIds, action } of withRules[0]?.rules ?? []) {
+  const ofProperties = new Map<string, RuleAction>();
+  /** Those that a rule is for, also one that could not be applied. */
+  const named = new Set<Affix>();
+  let others: PricingRule | undefined;
+  for (const rule of withRules[0]?.rules ?? []) {
+    const { label, tradeStatIds, action } = rule;
+    if (tradeStatIds.includes(OTHER_MODS.id)) {
+      if (isWaystone) others = rule;
+      continue;
+    }
+    if (tradeStatIds.some((id) => id.startsWith('map_filters.'))) {
+      const property = properties.find(({ id }) => tradeStatIds.includes(id));
+      if (!property) continue;
+      const filter = PROPERTY_FILTERS[property.id];
+      if (action === 'anyValue') rules.notApplied.push({ label, reason: NOT_A_MOD });
+      else if (!untouched.stats.some(({ tradeId }) => tradeId[0] === filter)) {
+        rules.notApplied.push({ label, reason: NOT_FOUND });
+      } else {
+        ofProperties.set(filter, action);
+        rules.applied.push({ label, action });
+      }
+      continue;
+    }
     const hit = affixes.filter((affix) => isFor(tradeStatIds, affix));
     if (hit.length === 0) continue;
+    hit.forEach((affix) => named.add(affix));
     const problem = hit.find((affix) => affix.problem !== null)?.problem;
     if (problem) rules.notApplied.push({ label, reason: problem });
     // The choice is a part of the trade id, so the search would still ask for this one.
@@ -95,9 +146,49 @@ export function applyRules(
       rules.applied.push({ label, action });
     }
   }
-  if (taken.size === 0) return { stats: untouched.stats, rules };
+  const rest = affixes.filter((affix) => !named.has(affix));
+  if (others !== undefined && rest.length > 0) {
+    const { label, action } = others;
+    // One that was not read could be anything. That the trade site has no filter for it does not matter here.
+    const unread = rest.find(
+      ({ problem }) => problem === PROBLEMS.unrevealed || problem === PROBLEMS.unknown,
+    );
+    if (action !== 'ignore') rules.notApplied.push({ label, reason: ONLY_IGNORE });
+    else if (unread) {
+      rules.notApplied.push({ label, reason: `${unread.label}: ${unread.problem}` });
+    } else {
+      for (const { mod } of rest) taken.set(mod, action);
+      rules.applied.push({ label, action });
+    }
+  }
 
-  const rest = item.newMods.filter((mod) => !taken.has(mod));
+  const { stats, preset } = withoutTaken(item, taken, untouched, presetOf);
+  const included = new Set(item.newMods.filter((mod) => taken.get(mod) === 'include'));
+  const left = item.newMods.filter((mod) => !isTakenOut(taken.get(mod)));
+  return {
+    stats: withIncluded(stats, included, left, preset, item)
+      .filter(({ tradeId }) => ofProperties.get(tradeId[0]!) !== 'ignore')
+      .map((filter) =>
+        ofProperties.get(filter.tradeId[0]!) === 'include'
+          ? { ...filter, disabled: false }
+          : filter,
+      ),
+    rules,
+  };
+}
+
+const isTakenOut = (action: RuleAction | undefined): boolean =>
+  action === 'ignore' || action === 'anyValue';
+
+/** The filters without the mods that are ignored, and with those of any value on their own. */
+function withoutTaken(
+  item: ParsedItem,
+  taken: ReadonlyMap<ParsedModifier, RuleAction>,
+  untouched: FilterPreset,
+  presetOf: (item: ParsedItem) => FilterPreset,
+): { stats: StatFilter[]; preset: FilterPreset } {
+  const rest = item.newMods.filter((mod) => !isTakenOut(taken.get(mod)));
+  if (rest.length === item.newMods.length) return { stats: untouched.stats, preset: untouched };
   const preset = presetOf({
     ...item,
     // Not `newMods`: the prefix or suffix is still in use.
@@ -105,7 +196,11 @@ export function applyRules(
     // Without this, EE2 looks among the other mods for the fractured one that is not there any more.
     isFractured: rest.some(({ info }) => info.type === 'fractured'),
   });
-  if (preset.stats.some(({ sources }) => sources.some(({ modifier }) => taken.has(modifier)))) {
+  if (
+    preset.stats.some(({ sources }) =>
+      sources.some(({ modifier }) => isTakenOut(taken.get(modifier))),
+    )
+  ) {
     throw new Error('EE2 still searches for a mod that was taken out');
   }
   const anyValue = item.newMods.filter((mod) => taken.get(mod) === 'anyValue');
@@ -116,9 +211,56 @@ export function applyRules(
       ...untouched.stats.filter(isEmptyModifierFilter),
       ...sumStatsByModType(anyValue).map((stat) => anyValueFilter(stat, preset, item)),
     ],
-    rules,
+    preset,
   };
 }
+
+/**
+ * The filters with a value for each stat of the included mods. It only adds to what EE2 searches for: a total
+ * that contains the mod stays, or the search would find items that are worse.
+ *
+ * @param left The mods that are not taken out. Others with the same stat add to its value, as on the trade site.
+ */
+function withIncluded(
+  stats: StatFilter[],
+  included: ReadonlySet<ParsedModifier>,
+  left: readonly ParsedModifier[],
+  { id }: FilterPreset,
+  item: ParsedItem,
+): StatFilter[] {
+  let all = stats;
+  for (const calc of sumStatsByModType(left)) {
+    if (!calc.sources.some(({ modifier }) => included.has(modifier))) continue;
+    const mods = new Set(calc.sources.map(({ modifier }) => modifier));
+    const own = all.filter(
+      ({ statRef, sources }) =>
+        statRef === calc.stat.ref && sources.some(({ modifier }) => mods.has(modifier)),
+    );
+    // In its exact search EE2 has made it already, with a range of its own. The other one has totals.
+    const filter =
+      (id === EXACT ? own[0] : undefined) ??
+      calculatedStatToFilter(
+        { ...calc, type: typeFor(calc, id) },
+        PRICE_CHECK_SETTINGS.searchStatRange,
+        item,
+      );
+    all = [...all.filter((one) => !own.includes(one)), { ...filter, disabled: false }];
+  }
+  // A total that is off, and has nothing in it that is not searched for by now.
+  return all.filter(
+    ({ disabled, tag, sources }) =>
+      !disabled ||
+      tag !== 'pseudo' ||
+      sources.length === 0 ||
+      !sources.every(({ modifier }) => included.has(modifier)),
+  );
+}
+
+/** The properties that the text of a waystone has. EE2 passes over one that it does not know. */
+const propertiesOf = ({ category, rawText }: ParsedItem) =>
+  category === 'Map'
+    ? WAYSTONE_PROPERTIES.filter(({ line }) => new RegExp(`^${line}: \\+?[1-9]`, 'm').test(rawText))
+    : [];
 
 const isOf = (item: ParsedItem, base: PricingBase): boolean =>
   item.rarity !== 'Unique' &&
@@ -247,12 +389,13 @@ function isFor(ruleIds: PricingRule['tradeStatIds'], { stats }: Affix): boolean 
 const isEmptyModifierFilter = ({ tradeId }: StatFilter): boolean =>
   tradeId[0] === 'item.has_empty_modifier';
 
+/** Like EE2: except in its exact search, a fractured mod may also be a normal one on the other item. */
+const typeFor = ({ stat, type }: StatCalculated, presetId: string): string =>
+  presetId !== EXACT && stat.trade.ids?.['explicit'] ? 'explicit' : type;
+
 /** A filter that is on and has no value, also for a mod that EE2 leaves off. */
 function anyValueFilter(calc: StatCalculated, { id }: FilterPreset, item: ParsedItem): StatFilter {
-  // Like EE2: except in its exact search, a fractured mod may also be a normal one on the other item.
-  const type =
-    id !== 'filters.preset_exact' && calc.stat.trade.ids?.['explicit'] ? 'explicit' : calc.type;
-  const filter = calculatedStatToFilter({ ...calc, type }, 0, item);
+  const filter = calculatedStatToFilter({ ...calc, type: typeFor(calc, id) }, 0, item);
   return {
     ...filter,
     disabled: false,

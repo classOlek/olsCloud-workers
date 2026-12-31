@@ -4,7 +4,12 @@
  * keeps the old engine in use until somebody has looked at it.
  */
 import type { EngineAnswer, EngineSearch, NinjaEntry } from '../src/price-check/engine.js';
-import type { PricingBase, RuleAction } from '../src/price-check/pricing-rules.js';
+import {
+  OTHER_MODS,
+  WAYSTONE_PROPERTIES,
+  type PricingBase,
+  type RuleAction,
+} from '../src/price-check/pricing-rules.js';
 
 export interface Sample {
   name: string;
@@ -89,6 +94,85 @@ const baseWith = (baseName: string, action: RuleAction, ...stats: string[]): Pri
     rules: stats.map((stat) => ({ label: stat, tradeStatIds: [`explicit.${stat}`], action })),
   },
 ];
+
+/** Every rule that a waystone can have: all it says is searched for, except the revives and its modifiers. */
+const WAYSTONE_BASE: PricingBase[] = [
+  {
+    id: 'sample',
+    name: 'Sample',
+    baseNames: ['Waystone (Tier 14)'],
+    itemLevelMin: 1,
+    itemLevelMax: 100,
+    rules: [
+      ...WAYSTONE_PROPERTIES.map(({ id }) => ({
+        label: id,
+        tradeStatIds: [id],
+        action: id === 'map_filters.map_revives' ? ('ignore' as const) : ('include' as const),
+      })),
+      { label: OTHER_MODS.id, tradeStatIds: [OTHER_MODS.id], action: 'ignore' },
+    ],
+  },
+];
+
+/** The search must ask for each property with a value a little below that of the item, and leave nothing off. */
+const waystoneWithRules: Sample['problem'] = (answer) => {
+  if (!answer.ok) return answer.error;
+  const { search, rules } = answer;
+  if (rules?.applied.length !== WAYSTONE_BASE[0]!.rules.length || rules.notApplied.length > 0) {
+    return `the pricing rules: ${JSON.stringify(rules)}`;
+  }
+  const { query } = search.query as {
+    query: { filters: { map_filters?: { filters: Record<string, { min?: number }> } } };
+  };
+  const asked = query.filters.map_filters?.filters ?? {};
+  const values = {
+    map_iir: 52,
+    map_packsize: 9,
+    map_rare_monsters: 23,
+    map_magic_monsters: 12,
+    map_bonus: 95,
+  };
+  const wrong = Object.entries(values).find(([name, value]) => {
+    const min = asked[name]?.min;
+    return min === undefined || min > value || min < value * 0.8;
+  });
+  if (wrong !== undefined || asked['map_revives'] !== undefined) {
+    return `the search asks for ${JSON.stringify(asked)}`;
+  }
+  const off = search.filters.filter(({ enabled }) => !enabled);
+  return off.length === 0 ? null : `off: ${off.map(({ text }) => text).join(' | ')}`;
+};
+
+const WAYSTONE = `Item Class: Waystones
+Rarity: Rare
+Twisted Vector
+Waystone (Tier 14)
+--------
+Monster Level: 78
+Revives Available: 2 (augmented)
+Item Rarity: +52% (augmented)
+Pack Size: +9% (augmented)
+Monster Rarity: +23% (augmented)
+Monster Effectiveness: +12% (augmented)
+Waystone Drop Chance: +95% (augmented)
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Tough" (Tier: 1) }
+20(20-25)% more Monster Life
+{ Prefix Modifier "Fleeting" (Tier: 1) }
+Monsters have 10(10-15)% increased Attack, Cast and Movement Speed
+{ Prefix Modifier "Profane" (Tier: 1) }
+Monsters deal 17(15-19)% of Damage as Extra Chaos
+{ Suffix Modifier "of the Prism" (Tier: 1) }
++31(30-34)% Monster Elemental Resistances
+{ Suffix Modifier "of Erosion" (Tier: 1) }
+Players are periodically Cursed with Elemental Weakness — Unscalable Value
+{ Suffix Modifier "of Hexwarding" (Tier: 1) }
+40(50-40)% less effect of Curses on Monsters
+--------
+Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.
+`;
 
 const RING = `Item Class: Rings
 Rarity: Rare
@@ -234,35 +318,7 @@ her motionless dance the pulse of bliss
       filter: 'Waystone Drop Chance: #%',
       enabled: false,
     }),
-    text: `Item Class: Waystones
-Rarity: Rare
-Twisted Vector
-Waystone (Tier 14)
---------
-Monster Level: 78
-Revives Available: 2 (augmented)
-Item Rarity: +52% (augmented)
-Pack Size: +9% (augmented)
-Monster Rarity: +23% (augmented)
-Waystone Drop Chance: +95% (augmented)
---------
-Item Level: 82
---------
-{ Prefix Modifier "Tough" (Tier: 1) }
-20(20-25)% more Monster Life
-{ Prefix Modifier "Fleeting" (Tier: 1) }
-Monsters have 10(10-15)% increased Attack, Cast and Movement Speed
-{ Prefix Modifier "Profane" (Tier: 1) }
-Monsters deal 17(15-19)% of Damage as Extra Chaos
-{ Suffix Modifier "of the Prism" (Tier: 1) }
-+31(30-34)% Monster Elemental Resistances
-{ Suffix Modifier "of Erosion" (Tier: 1) }
-Players are periodically Cursed with Elemental Weakness — Unscalable Value
-{ Suffix Modifier "of Hexwarding" (Tier: 1) }
-40(50-40)% less effect of Curses on Monsters
---------
-Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.
-`,
+    text: WAYSTONE,
   },
   {
     name: 'tablet',
@@ -365,5 +421,27 @@ Map has 35(20-40)% increased chance to contain Rogue Exiles
 --------
 Can be used in a personal Map Device to add modifiers to a Map.
 `,
+  },
+  {
+    name: 'rules for a waystone',
+    bases: WAYSTONE_BASE,
+    problem: waystoneWithRules,
+    text: WAYSTONE,
+  },
+  {
+    // The total keeps the cold resistance: without it, the search would find worse rings.
+    name: 'rule that includes a mod',
+    bases: baseWith('Prismatic Ring', 'include', 'stat_4220027924'),
+    problem: (answer) =>
+      searchWithRules('stat_4220027924', {
+        'pseudo.pseudo_total_elemental_resistance': { minAtMost: 39 },
+        'explicit.stat_4220027924': { minAtMost: 15 },
+      })(answer) ??
+      search({
+        inQuery: ['{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":3'],
+        filter: '#% to Cold Resistance',
+        enabled: true,
+      })(answer),
+    text: RING,
   },
 ];

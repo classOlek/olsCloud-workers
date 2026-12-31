@@ -5,6 +5,7 @@ import type { HttpRequest, HttpResponse } from '../sources/types.js';
 import type { EngineAnswer, EngineInput, EngineSearch } from './engine.js';
 import { basePricesKey, type BasePrices } from './base-prices.js';
 import { runPriceChecks } from './price-checks.js';
+import type { RuleAction } from './pricing-rules.js';
 import { PublicError, withPublicErrors } from './public-error.js';
 import type { CheckResult } from './queue.js';
 
@@ -222,6 +223,25 @@ describe('runPriceChecks', () => {
       // Also when the trade site did not answer.
       expect(await t.result(idAt(1))).toMatchObject({ status: 'failed', rules });
       expect(t.logs.join()).not.toMatch(/secret/i);
+    });
+
+    it('takes every action, also for what a waystone says about itself', async () => {
+      const t = setup(json(FOUND), json(LISTINGS));
+      const all = ['ignore', 'anyValue', 'include'].map((action, n) => ({
+        label: `Secret rule ${n}`,
+        tradeStatIds: ['map_filters.map_iir'],
+        action,
+      }));
+      const became = {
+        ...rules,
+        applied: all.map(({ label, action }) => ({ label, action: action as RuleAction })),
+      };
+      t.engineSays({ ok: true, search: SEARCH, ninja: null, rules: became });
+      const bases = [base(1, { rules: all })];
+      await t.queue(idAt(1), { bases });
+      await t.run();
+      expect(t.inputs[0]).toMatchObject({ bases });
+      expect(await t.result(idAt(1))).toMatchObject({ status: 'done', rules: became });
     });
 
     it('leaves them out of the summary when there is nothing to say', async () => {

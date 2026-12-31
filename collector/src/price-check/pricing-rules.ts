@@ -5,12 +5,35 @@
  * whatever cannot be read makes the check fail.
  */
 
-/** `ignore`: as if the item did not have the mod. `anyValue`: the mod has to be there, with any value. */
-export type RuleAction = 'ignore' | 'anyValue';
+/**
+ * `ignore`: as if the item did not have the mod. `anyValue`: the mod has to be there, with any value.
+ * `include`: it is searched for with its value, also when the engine would leave it off.
+ */
+export type RuleAction = 'ignore' | 'anyValue' | 'include';
+
+/** What a waystone says about itself, by the trade site's filter for it. A rule has one of these alone. */
+export const WAYSTONE_PROPERTIES = [
+  { id: 'map_filters.map_iir', label: 'Item rarity', line: 'Item Rarity' },
+  { id: 'map_filters.map_packsize', label: 'Pack size', line: 'Pack Size' },
+  { id: 'map_filters.map_rare_monsters', label: 'Monster rarity', line: 'Monster Rarity' },
+  {
+    id: 'map_filters.map_magic_monsters',
+    label: 'Monster effectiveness',
+    line: 'Monster Effectiveness',
+  },
+  { id: 'map_filters.map_bonus', label: 'Waystone drop chance', line: 'Waystone Drop Chance' },
+  { id: 'map_filters.map_revives', label: 'Revives available', line: 'Revives Available' },
+] as const;
+
+/** Stands for all prefixes and suffixes of a waystone without a rule of their own. They can only be ignored. */
+export const OTHER_MODS = { id: 'mods.other', label: 'All other prefixes and suffixes' } as const;
 
 export interface PricingRule {
   label: string;
-  /** All stats of the mod, such as "explicit.stat_1352729973". The part before the dot does not count. */
+  /**
+   * All stats of the mod, such as "explicit.stat_1352729973". The part before the dot does not count.
+   * Or one id of `WAYSTONE_PROPERTIES` or `OTHER_MODS`.
+   */
   tradeStatIds: string[];
   action: RuleAction;
 }
@@ -32,7 +55,7 @@ export interface RulesOutcome {
   applied: { label: string; action: RuleAction }[];
   /** Only rules that would have had something to do. */
   notApplied: { label: string; reason: string }[];
-  /** The prefixes and suffixes of the item. */
+  /** What a rule can be for: the prefixes and suffixes of the item, and what a waystone says about itself. */
   mods: {
     label: string;
     tradeStatIds: string[];
@@ -139,7 +162,7 @@ function listOf<T>(
 }
 
 const isAction = (value: unknown): value is RuleAction =>
-  value === 'ignore' || value === 'anyValue';
+  value === 'ignore' || value === 'anyValue' || value === 'include';
 
 const isTexts = (value: unknown, most: number): value is string[] =>
   Array.isArray(value) &&

@@ -36,6 +36,7 @@ declare module '@/parser' {
   export interface StatCalculated {
     stat: Stat;
     type: string;
+    sources: { modifier: ParsedModifier }[];
   }
   export interface ParsedItem {
     rarity?: string;
@@ -96,6 +97,8 @@ declare module '@/web/price-check/filters/create-presets' {
   import type { ParsedItem, ParsedModifier } from '@/parser';
   export interface StatFilter {
     tradeId: string[];
+    /** The `ref` of its stat. */
+    statRef: string;
     text: string;
     tag: string;
     disabled: boolean;
