@@ -122,8 +122,16 @@ const waystoneWithRules: Sample['problem'] = (answer) => {
     return `the pricing rules: ${JSON.stringify(rules)}`;
   }
   const { query } = search.query as {
-    query: { filters: { map_filters?: { filters: Record<string, { min?: number }> } } };
+    query: {
+      type?: string;
+      filters: { map_filters?: { filters: Record<string, { min?: number }> } };
+    };
   };
+  // With anything else that EE2 adds to each search, the trade site finds it too complex.
+  const groups = Object.keys(query.filters).sort().join();
+  if (query.type !== 'Waystone (Tier 14)' || groups !== 'map_filters,trade_filters') {
+    return `not a simple search: ${JSON.stringify(query)}`;
+  }
   const asked = query.filters.map_filters?.filters ?? {};
   const values = {
     map_iir: 52,
@@ -314,7 +322,7 @@ her motionless dance the pulse of bliss
   {
     name: 'waystone',
     problem: search({
-      inQuery: ['"map_tier":{"min":14'],
+      inQuery: ['"type":"Waystone (Tier 14)"'],
       filter: 'Waystone Drop Chance: #%',
       enabled: false,
     }),

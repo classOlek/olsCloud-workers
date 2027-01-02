@@ -107,6 +107,9 @@ Below `poe2/price-checks/`: `queue/` (the consumer creates and may take back, th
   not, the old one stays. After a change in `collector/engine/`, raise `BUILDER_VERSION`. By hand:
   `pnpm --filter @pou/collector run price-engine-build <EE2 checkout> <folder with the site's items.json and stats.json> <output.cjs>`,
   after the install command for EE2 in the workflow.
+- The trade site refuses a search with too many filters as "too complex", and allows less without a login than with one. A waystone with all of its properties was over it, so
+  `engine/simple-waystone.ts` names its base in place of category, tier and rarity, and leaves out "not mirrored", "not sanctified" and "not fractured". Tried on the site: the same
+  listings, and room for a sixth property or three mods, not for six mods. Filters that are off do not count.
 - A queued check can bring a finished `search` in place of a text. It runs as it is, without EE2. With a `target`
   (`{ base, row }`) its price also goes into `poe2/base-prices/<league>/<base>.json` (`base-prices.ts`). Only this worker
   writes there, and a check without a price never removes the last one.

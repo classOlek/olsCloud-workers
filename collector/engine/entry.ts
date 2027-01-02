@@ -1,7 +1,8 @@
 /**
  * Exiled Exchange 2 (EE2) without a screen: reads `{ text, league, bases }` as JSON from stdin and answers
  * with an `EngineAnswer` on stdout. It goes from the item to the search like EE2's `CheckedItem.vue`, with our
- * pricing rules in between (`apply-rules.ts`). Without `bases` there is nothing of ours in it.
+ * pricing rules in between (`apply-rules.ts`). Without `bases` there is nothing of ours in it, except that the
+ * search for a waystone is written in fewer filters (`simple-waystone.ts`).
  *
  * `build.ts` bundles this file with EE2's sources and data. It runs only as `src/price-check/engine.ts`
  * starts it: without network, files or environment.
@@ -23,6 +24,7 @@ import type { EngineAnswer, EngineInput, NinjaEntry } from '../src/price-check/e
 import type { RulesOutcome } from '../src/price-check/pricing-rules.js';
 import { applyRules } from './apply-rules.js';
 import { PRICE_CHECK_SETTINGS } from './ee2-config.js';
+import { simpleWaystone } from './simple-waystone.js';
 
 /** What EE2 says went wrong is a key of its translations. */
 const PARSE_ERRORS: Record<string, string> = {
@@ -91,7 +93,7 @@ function answerOf(
   return {
     ok: true,
     search: {
-      query: createTradeRequest(filters, stats, item),
+      query: simpleWaystone(createTradeRequest(filters, stats, item), item),
       filters: stats.map(({ text, tag, disabled, roll, tradeId }) => ({
         text,
         tag,
